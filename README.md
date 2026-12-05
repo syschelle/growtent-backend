@@ -1173,3 +1173,13 @@ Grow environments combine water, electricity, pumps, heaters, lights, and automa
 Release-specific changes belong in the root `RELEASE_NOTES_*.md` file and [GitHub Releases](https://github.com/syschelle/growtent-backend/releases). Keep one current release-notes file matching `APP_VERSION` in `api/app.py`; older notes remain in Git history and published releases. Do not delete tags/releases or rewrite history when replacing the current notes.
 
 Run `python scripts/check_release_notes.py` before pushing. [TESTING.md](TESTING.md) records validation and remaining hardware checks; [SECURITY.md](SECURITY.md) documents security boundaries. Additional deployment guidance remains in [DEPLOY_IMAGES.md](DEPLOY_IMAGES.md) and [INSTALL_BACKEND_EN.md](INSTALL_BACKEND_EN.md).
+
+## Optional API DNS / Optionale API-DNS-Konfiguration
+
+Set `GT_DNS_SERVER` in `.env` and add `-f docker-compose.dns.yml`
+after either base Compose file. Without the override, Docker DNS is unchanged.
+In Setup, ESP heap notifications can be disabled per tent without disabling telemetry.
+
+DE: `GT_DNS_SERVER` in `.env` setzen und `-f docker-compose.dns.yml`
+nach der Basis-Compose-Datei ergänzen. Ohne Override bleibt Docker-DNS unverändert.
+Heap-Warnungen und Entwarnungen lassen sich je Zelt deaktivieren; Messwerte bleiben erhalten.

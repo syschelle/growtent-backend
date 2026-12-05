@@ -1,0 +1,4 @@
+services:
+  api:
+    dns:
+      - "${GT_DNS_SERVER:?Set GT_DNS_SERVER in .env}"

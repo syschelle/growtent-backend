@@ -6,7 +6,7 @@ from playwright.sync_api import sync_playwright
 from test_irrigation_ui_runtime import render
 
 TENTS=[
-    {"id":1,"name":"GrowTent","source_url":"http://192.168.1.58:8080/api/state","rtsp_url":"rtsp://cam.local/live","pot_strains":{"pot1":"Oreoz"},"soil_sensors":["192.168.1.81","",""],"irrigation_plan":{"enabled":True,"every_n_days":3,"offset_after_light_on_min":60},"growlight_power_alert_enabled":True,"growlight_power_drop_w":20,"backend_write_enabled":True,"backend_controller_url":"http://192.168.1.58:8080","has_backend_hmac_secret":True},
+    {"id":1,"name":"GrowTent","source_url":"http://192.168.1.58:8080/api/state","rtsp_url":"rtsp://cam.local/live","pot_strains":{"pot1":"Oreoz"},"soil_sensors":["192.168.1.81","",""],"irrigation_plan":{"enabled":True,"every_n_days":3,"offset_after_light_on_min":60},"heap_alert_enabled":False,"growlight_power_alert_enabled":True,"growlight_power_drop_w":20,"backend_write_enabled":True,"backend_controller_url":"http://192.168.1.58:8080","has_backend_hmac_secret":True},
     {"id":2,"name":"Stecklingsbox","source_url":"http://192.168.1.62:8080/api/state","rtsp_url":"","pot_strains":{},"soil_sensors":[],"irrigation_plan":{},"backend_write_enabled":False},
     {"id":3,"name":"Zelt Drei","source_url":"http://192.168.1.63:8080/api/state","rtsp_url":"","pot_strains":{},"soil_sensors":[],"irrigation_plan":{},"backend_write_enabled":False},
 ]
@@ -96,6 +96,7 @@ def check(browser, screenshot_dir=None):
     page.locator('[data-edit-tent="1"]').click()
     assert page.locator('#tentEditor').evaluate('(el)=>el.open')
     assert page.locator('#tentName').input_value() == 'GrowTent'
+    assert not page.locator('#tentHeapAlertEnabled').is_checked()
     assert page.locator('#tentBackendControllerUrl').input_value() == 'http://192.168.1.58:8080'
     assert page.locator('#addTentBtn').get_attribute('data-edit-id') == '1'
     # Cancel edited tent: reset all unsaved fields, including credentials and the
@@ -104,6 +105,7 @@ def check(browser, screenshot_dir=None):
     page.locator('#tentMainPass').fill('new-password')
     page.locator('#tentBackendHmacSecret').fill('a'*64)
     page.locator('#tentBackendHmacSecretClear').check()
+    page.locator('#tentHeapAlertEnabled').check()
     page.locator('#tentGrowlightPowerAlertEnabled').uncheck()
     page.locator('#tentGrowlightPowerDropW').fill('55')
     page.locator('#tentSoilSensor1').fill('10.0.0.99')
@@ -119,6 +121,7 @@ def check(browser, screenshot_dir=None):
     assert page.locator('#tentMainPass').input_value()==''
     assert page.locator('#tentBackendHmacSecret').input_value()==''
     assert not page.locator('#tentBackendHmacSecretClear').is_checked()
+    assert page.locator('#tentHeapAlertEnabled').is_checked()
     assert page.locator('#tentGrowlightPowerDropW').input_value()=='20'
     assert page.locator('#tentSoilSensor1').input_value()==''
     assert page.locator('.setup-tent-item').count()==3
@@ -126,6 +129,7 @@ def check(browser, screenshot_dir=None):
     # Reopening editing must load the persisted values, not the cancelled draft.
     page.locator('[data-edit-tent="1"]').click()
     assert page.locator('#tentName').input_value()=='GrowTent'
+    assert not page.locator('#tentHeapAlertEnabled').is_checked()
     assert page.locator('#tentGrowlightPowerAlertEnabled').is_checked()
     assert page.locator('#tentGrowlightPowerDropW').input_value()=='20'
     assert page.locator('#tentSoilSensor1').input_value()=='192.168.1.81'
@@ -143,7 +147,7 @@ def check(browser, screenshot_dir=None):
     found=page.evaluate('window.__writes.filter(p=>p.method==="PUT" && p.path==="/tents/1")')
     assert found, page.evaluate('window.__writes')
     import json
-    body=json.loads(found[-1]['body']); assert body['name']=='GrowTent test' and 'backend_write_enabled' in body and 'soil_sensors' in body
+    body=json.loads(found[-1]['body']); assert body['heap_alert_enabled'] is False; assert body['name']=='GrowTent test' and 'backend_write_enabled' in body and 'soil_sensors' in body
     assert page.locator('#addTentBtn').get_attribute('data-edit-id') is None
     # Cancel an unsaved new tent too, without accidental POST/PUT.
     page.locator('#tentName').fill('Draft tent')

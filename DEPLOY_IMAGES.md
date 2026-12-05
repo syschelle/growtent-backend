@@ -150,3 +150,18 @@ GT_API_IMAGE=ghcr.io/syschelle/growtent-backend-api:v0.356 docker compose -f doc
 ```
 
 Then verify again with `docker port` and `ss`.
+
+## Optional API DNS override
+
+Leave the deployment command unchanged to use Docker's normal DNS resolution.
+If the API container cannot resolve external names, set `GT_DNS_SERVER` in the
+local `.env` to a reachable DNS server and include the optional override for
+all subsequent Compose commands:
+
+```bash
+docker compose -f docker-compose.images.yml -f docker-compose.dns.yml pull api
+docker compose -f docker-compose.images.yml -f docker-compose.dns.yml up -d --no-deps --force-recreate api
+```
+
+The override also works with `docker-compose.yml` for local builds. Internal
+Docker service-name resolution remains available. Do not commit the local `.env`.

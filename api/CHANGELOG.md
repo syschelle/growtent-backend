@@ -1,3 +1,9 @@
+## v0.422 — Configurable heap alerts and optional DNS
+
+- Per-tent heap warning and recovery notification settings, with telemetry preserved.
+- Optional GT_DNS_SERVER Compose override.
+- Correct configuration-restore tent INSERT parameter alignment.
+
 ## v0.421 — Match green auto indicator to good VPD status
 
 - Use the same theme-dependent green for `auto` and the good VPD range assessment; keep error orange and all behavior unchanged.

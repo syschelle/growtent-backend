@@ -120,7 +120,7 @@ def list_tents_raw(*, include_sensitive: bool = False):
                        irrigation_plan_json, irrigation_last_run_date,
                        pot_strains_json, soil_sensors_json,
                        backend_write_enabled, backend_controller_url, backend_hmac_secret,
-                       growlight_power_alert_enabled, growlight_power_drop_w, created_at
+                       growlight_power_alert_enabled, growlight_power_drop_w, created_at, heap_alert_enabled
                 FROM tents
                 ORDER BY id
                 """
@@ -146,6 +146,7 @@ def list_tents_raw(*, include_sensitive: bool = False):
                 "growlight_power_alert_enabled": bool(r[13]),
                 "growlight_power_drop_w": float(r[14] if r[14] is not None else 20.0),
                 "created_at": r[15].isoformat(),
+                "heap_alert_enabled": bool(r[16]),
             }
         )
     return out
@@ -183,15 +184,15 @@ def create_tent_raw(payload: dict):
                     name, source_url, rtsp_url, shelly_main_user, shelly_main_password,
                     backend_write_enabled, backend_controller_url, backend_hmac_secret,
                     growlight_power_alert_enabled, growlight_power_drop_w,
-                    pot_strains_json, soil_sensors_json
+                    pot_strains_json, soil_sensors_json, heap_alert_enabled
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 ON CONFLICT (source_url) DO NOTHING
                 RETURNING id, name, source_url, rtsp_url, shelly_main_user, shelly_main_password IS NOT NULL,
                           pot_strains_json, soil_sensors_json, backend_write_enabled, backend_controller_url,
-                          backend_hmac_secret IS NOT NULL, growlight_power_alert_enabled, growlight_power_drop_w, created_at
+                          backend_hmac_secret IS NOT NULL, growlight_power_alert_enabled, growlight_power_drop_w, created_at, heap_alert_enabled
                 """,
-                (name, source_url, seal_secret(rtsp_url), shelly_main_user, seal_secret(shelly_main_password), backend_write_enabled, backend_controller_url, seal_secret(backend_hmac_secret), growlight_power_alert_enabled, growlight_power_drop_w, pot_strains_json, soil_sensors_json),
+                (name, source_url, seal_secret(rtsp_url), shelly_main_user, seal_secret(shelly_main_password), backend_write_enabled, backend_controller_url, seal_secret(backend_hmac_secret), growlight_power_alert_enabled, growlight_power_drop_w, pot_strains_json, soil_sensors_json, bool(payload.get("heap_alert_enabled", True))),
             )
             row = cur.fetchone()
             if not row:
@@ -212,6 +213,7 @@ def create_tent_raw(payload: dict):
         "growlight_power_alert_enabled": bool(row[11]),
         "growlight_power_drop_w": float(row[12] if row[12] is not None else 20.0),
         "created_at": row[13].isoformat(),
+        "heap_alert_enabled": bool(row[14]),
     }
 
 
@@ -309,6 +311,7 @@ def update_tent_raw(tent_id: int, payload: dict):
                         WHEN %s THEN %s
                         ELSE backend_hmac_secret
                     END,
+                    heap_alert_enabled=COALESCE(%s::boolean, heap_alert_enabled),
                     growlight_power_alert_enabled=CASE WHEN %s::boolean THEN %s::boolean ELSE growlight_power_alert_enabled END,
                     growlight_power_drop_w=CASE WHEN %s::boolean THEN %s::double precision ELSE growlight_power_drop_w END,
                     pot_strains_json=CASE WHEN %s::boolean THEN %s::text ELSE pot_strains_json END,
@@ -316,7 +319,7 @@ def update_tent_raw(tent_id: int, payload: dict):
                 WHERE id=%s
                 RETURNING id, name, source_url, rtsp_url, shelly_main_user, shelly_main_password IS NOT NULL,
                           pot_strains_json, soil_sensors_json, backend_write_enabled, backend_controller_url,
-                          backend_hmac_secret IS NOT NULL, growlight_power_alert_enabled, growlight_power_drop_w, created_at
+                          backend_hmac_secret IS NOT NULL, growlight_power_alert_enabled, growlight_power_drop_w, created_at, heap_alert_enabled
                 """,
                 (
                     name, source_url, seal_secret(rtsp_url), shelly_main_user,
@@ -324,6 +327,7 @@ def update_tent_raw(tent_id: int, payload: dict):
                     backend_write_enabled_provided, backend_write_enabled,
                     backend_controller_url_provided, backend_controller_url,
                     backend_secret_clear, backend_secret_provided, seal_secret(backend_hmac_secret),
+                    payload.get("heap_alert_enabled"),
                     growlight_power_alert_enabled_provided, growlight_power_alert_enabled,
                     growlight_power_drop_w_provided, growlight_power_drop_w,
                     pot_strains_provided, pot_strains_json, soil_sensors_provided, soil_sensors_json, tent_id,
@@ -346,6 +350,7 @@ def update_tent_raw(tent_id: int, payload: dict):
         "growlight_power_alert_enabled": bool(row[11]),
         "growlight_power_drop_w": float(row[12] if row[12] is not None else 20.0),
         "created_at": row[13].isoformat(),
+        "heap_alert_enabled": bool(row[14]),
     }
 
 def get_tent_write_config_raw(tent_id: int) -> dict:

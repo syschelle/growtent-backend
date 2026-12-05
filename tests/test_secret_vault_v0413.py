@@ -192,7 +192,7 @@ def test_production_backup_export_is_ciphertext_not_cleartext(key, monkeypatch):
     row_tents = (3,'Tent Three','http://192.168.178.78/api/state',
                  vault.seal_secret(raw_camera),'admin',vault.seal_secret('shelly-secret'),
                  '{}', None, '{}', '[]', True, 'http://192.168.178.78',
-                 vault.seal_secret(raw_hmac), False, 20.0, None, '{}', json.dumps({'enabled': False, 'vegetative': [0.6], 'flowering': [1.0]}))
+                 vault.seal_secret(raw_hmac), False, 20.0, None, '{}', json.dumps({'enabled': False, 'vegetative': [0.6], 'flowering': [1.0]}), False)
     row_auth = (True,'sysadmin','$argon2id$hash',True,vault.seal_secret('JBSWY3DPEHPK3PXP'),
                 '[]','device',vault.seal_secret('pushover-token'),vault.seal_secret('pushover-user'),
                 vault.seal_secret('gromate-pass'),True,False,None,True,None)
@@ -223,6 +223,7 @@ def test_production_backup_export_is_ciphertext_not_cleartext(key, monkeypatch):
                    'gromate-pass', 'JBSWY3DPEHPK3PXP', raw_hmac):
         assert leaked.encode() not in response.body
     document=vault.decrypt_backup(json.loads(response.body))
+    assert document['data']['tents'][0]['heap_alert_enabled'] is False
     assert document['data']['tents'][0]['rtsp_url'] == raw_camera
     assert document['data']['tents'][0]['backend_hmac_secret'] == raw_hmac
     assert document['data']['auth']['totp_secret'] == 'JBSWY3DPEHPK3PXP'

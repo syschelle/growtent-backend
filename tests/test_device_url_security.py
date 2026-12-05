@@ -91,10 +91,11 @@ def test_modular_tent_list_hides_rtsp_from_guest(monkeypatch):
         def fetchall(self):
             return [(2, 'Tent 2', 'http://192.168.178.58/api/state',
                      'rtsp://user:secret@192.168.178.77/stream',
-                     '', None, '{}', None, '{}', '["", "", ""]', False, None, None, False, 20.0, datetime(2026,11,22,tzinfo=timezone.utc))]
+                     '', None, '{}', None, '{}', '["", "", ""]', False, None, None, False, 20.0, datetime(2026,11,22,tzinfo=timezone.utc), False)]
     monkeypatch.setattr(crud, 'get_conn', ManyDB(None).connection)
     guest=crud.list_tents_raw()
     admin=crud.list_tents_raw(include_sensitive=True)
+    assert admin[0]['heap_alert_enabled'] is False
     assert guest[0]['rtsp_url'] is None
     assert guest[0]['source_url'] == ''
     assert guest[0]['backend_controller_url'] == ''

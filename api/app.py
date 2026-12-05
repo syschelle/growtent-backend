@@ -58,7 +58,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.421"
+APP_VERSION = "v0.422"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -1614,6 +1614,7 @@ def init_db():
                     backend_write_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                     backend_controller_url TEXT,
                     backend_hmac_secret TEXT,
+                    heap_alert_enabled BOOLEAN NOT NULL DEFAULT TRUE,
                     growlight_power_alert_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                     growlight_power_drop_w DOUBLE PRECISION NOT NULL DEFAULT 20.0,
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -1644,6 +1645,7 @@ def init_db():
             cur.execute("ALTER TABLE tents ADD COLUMN IF NOT EXISTS backend_write_enabled BOOLEAN NOT NULL DEFAULT FALSE;")
             cur.execute("ALTER TABLE tents ADD COLUMN IF NOT EXISTS backend_controller_url TEXT;")
             cur.execute("ALTER TABLE tents ADD COLUMN IF NOT EXISTS backend_hmac_secret TEXT;")
+            cur.execute("ALTER TABLE tents ADD COLUMN IF NOT EXISTS heap_alert_enabled BOOLEAN NOT NULL DEFAULT TRUE;")
             cur.execute("ALTER TABLE tents ADD COLUMN IF NOT EXISTS growlight_power_alert_enabled BOOLEAN NOT NULL DEFAULT FALSE;")
             cur.execute("ALTER TABLE tents ADD COLUMN IF NOT EXISTS growlight_power_drop_w DOUBLE PRECISION NOT NULL DEFAULT 20.0;")
             cur.execute(
@@ -2472,7 +2474,7 @@ def _stored_shelly_main_password(tent: dict | None) -> str:
 def list_tent_sources():
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute("SELECT id, name, source_url, rtsp_url, shelly_main_user, shelly_main_password, irrigation_plan_json, irrigation_last_run_date, pot_strains_json, soil_sensors_json, growlight_power_alert_enabled, growlight_power_drop_w FROM tents ORDER BY id")
+            cur.execute("SELECT id, name, source_url, rtsp_url, shelly_main_user, shelly_main_password, irrigation_plan_json, irrigation_last_run_date, pot_strains_json, soil_sensors_json, growlight_power_alert_enabled, growlight_power_drop_w, heap_alert_enabled FROM tents ORDER BY id")
             rows = cur.fetchall()
             return [
                 {
@@ -2487,6 +2489,7 @@ def list_tent_sources():
                     "pot_strains": _normalise_pot_strains(r[8] if len(r) > 8 else None),
                     "soil_sensors": _normalise_soil_sensor_hosts(r[9] if len(r) > 9 else None),
                     "growlight_power_alert_enabled": bool(r[10]) if len(r) > 10 else False,
+                    "heap_alert_enabled": bool(r[12]) if len(r) > 12 else True,
                     "growlight_power_drop_w": float(r[11] if len(r) > 11 and r[11] is not None else 20.0),
                 }
                 for r in rows
@@ -3043,6 +3046,10 @@ def _try_run_irrigation_schedule(tent: dict, payload: dict):
 def _track_watering_run_from_payload(tent_id: int, payload: dict):
     # Signed ESP history/events are authoritative, including manual starts.
     return None
+
+
+def _heap_alert_enabled(tent: dict) -> bool:
+    return bool(tent.get("heap_alert_enabled", True))
 
 
 def _heap_warning_reason(payload: dict):
@@ -3737,55 +3744,62 @@ def poll_loop():
                         st["offline_notified"] = False
                         st["last_ok"] = datetime.now(timezone.utc).isoformat()
 
-                        heap_problem, heap_reason, heap_metrics = _heap_warning_reason(payload)
-                        heap_count = int(st.get("heap_warn_count") or 0)
-                        heap_ok_count = int(st.get("heap_ok_count") or 0)
-                        if heap_problem:
-                            heap_count += 1
-                            heap_ok_count = 0
-                            st["heap_warn_count"] = heap_count
-                            st["heap_ok_count"] = heap_ok_count
-                            now = datetime.now(timezone.utc)
-                            if _heap_warning_ready_to_send(st, heap_count, now):
-                                free_b = heap_metrics.get("free")
-                                min_b = heap_metrics.get("min")
-                                largest_b = heap_metrics.get("largest")
-                                ratio = heap_metrics.get("ratio")
-                                _send_pushover(
-                                    "CanopyOps: heap warning",
-                                    (
-                                        f"{label} heap looks problematic: {heap_reason}. "
-                                        f"free={int(free_b) if free_b is not None else '-'} B, "
-                                        f"min={int(min_b) if min_b is not None else '-'} B, "
-                                        f"largest={int(largest_b) if largest_b is not None else '-'} B, "
-                                        f"largest/free={(f'{ratio:.2f}' if ratio is not None else '-')}."
-                                    ),
-                                    priority=0,
-                                )
-                                st["heap_warn_sent_at"] = now.isoformat()
-                                st["heap_warn_active"] = True
-                        else:
+                        if not _heap_alert_enabled(tent):
                             st["heap_warn_count"] = 0
-                            heap_ok_count += 1
-                            st["heap_ok_count"] = heap_ok_count
-                            if bool(st.get("heap_warn_active")) and heap_ok_count >= max(1, HEAP_RECOVER_CONSECUTIVE_SAMPLES):
+                            st["heap_ok_count"] = 0
+                            st["heap_warn_active"] = False
+                            st.pop("heap_warn_sent_at", None)
+                            st.pop("heap_recover_sent_at", None)
+                        else:
+                            heap_problem, heap_reason, heap_metrics = _heap_warning_reason(payload)
+                            heap_count = int(st.get("heap_warn_count") or 0)
+                            heap_ok_count = int(st.get("heap_ok_count") or 0)
+                            if heap_problem:
+                                heap_count += 1
+                                heap_ok_count = 0
+                                st["heap_warn_count"] = heap_count
+                                st["heap_ok_count"] = heap_ok_count
                                 now = datetime.now(timezone.utc)
-                                allow_recover = True
-                                last_recover = st.get("heap_recover_sent_at")
-                                if last_recover:
-                                    try:
-                                        prev = datetime.fromisoformat(str(last_recover).replace('Z', '+00:00'))
-                                        allow_recover = (now - prev).total_seconds() >= max(0, HEAP_RECOVER_COOLDOWN_SECONDS)
-                                    except Exception:
-                                        allow_recover = True
-                                if allow_recover:
+                                if _heap_warning_ready_to_send(st, heap_count, now):
+                                    free_b = heap_metrics.get("free")
+                                    min_b = heap_metrics.get("min")
+                                    largest_b = heap_metrics.get("largest")
+                                    ratio = heap_metrics.get("ratio")
                                     _send_pushover(
-                                        "CanopyOps: heap recovered",
-                                        f"{label} heap metrics are stable again.",
+                                        "CanopyOps: heap warning",
+                                        (
+                                            f"{label} heap looks problematic: {heap_reason}. "
+                                            f"free={int(free_b) if free_b is not None else '-'} B, "
+                                            f"min={int(min_b) if min_b is not None else '-'} B, "
+                                            f"largest={int(largest_b) if largest_b is not None else '-'} B, "
+                                            f"largest/free={(f'{ratio:.2f}' if ratio is not None else '-')}."
+                                        ),
                                         priority=0,
                                     )
-                                    st["heap_recover_sent_at"] = now.isoformat()
-                                st["heap_warn_active"] = False
+                                    st["heap_warn_sent_at"] = now.isoformat()
+                                    st["heap_warn_active"] = True
+                            else:
+                                st["heap_warn_count"] = 0
+                                heap_ok_count += 1
+                                st["heap_ok_count"] = heap_ok_count
+                                if bool(st.get("heap_warn_active")) and heap_ok_count >= max(1, HEAP_RECOVER_CONSECUTIVE_SAMPLES):
+                                    now = datetime.now(timezone.utc)
+                                    allow_recover = True
+                                    last_recover = st.get("heap_recover_sent_at")
+                                    if last_recover:
+                                        try:
+                                            prev = datetime.fromisoformat(str(last_recover).replace('Z', '+00:00'))
+                                            allow_recover = (now - prev).total_seconds() >= max(0, HEAP_RECOVER_COOLDOWN_SECONDS)
+                                        except Exception:
+                                            allow_recover = True
+                                    if allow_recover:
+                                        _send_pushover(
+                                            "CanopyOps: heap recovered",
+                                            f"{label} heap metrics are stable again.",
+                                            priority=0,
+                                        )
+                                        st["heap_recover_sent_at"] = now.isoformat()
+                                    st["heap_warn_active"] = False
 
                         POLL_NOTIFY_STATE[tent["id"]] = st
 
@@ -5006,7 +5020,7 @@ def export_config_backup():
                 SELECT id, name, source_url, rtsp_url, shelly_main_user, shelly_main_password,
                        irrigation_plan_json, irrigation_last_run_date, pot_strains_json, soil_sensors_json,
                        backend_write_enabled, backend_controller_url, backend_hmac_secret,
-                       growlight_power_alert_enabled, growlight_power_drop_w, created_at, pot_positions_json, vpd_auto_plan_json
+                       growlight_power_alert_enabled, growlight_power_drop_w, created_at, pot_positions_json, vpd_auto_plan_json, heap_alert_enabled
                 FROM tents
                 ORDER BY id
                 """
@@ -5062,6 +5076,7 @@ def export_config_backup():
                 "growlight_power_drop_w": float(r[14] if r[14] is not None else 20.0),
                 "pot_positions": normalize_pot_positions(r[16]),
                 "vpd_auto": normalize_vpd_plan(r[17]),
+                "heap_alert_enabled": bool(r[18]),
                 "created_at": r[15].isoformat() if r[15] else None,
             }
         )
@@ -5207,8 +5222,8 @@ def import_config_backup(payload: dict):
                         id, name, source_url, rtsp_url, shelly_main_user, shelly_main_password,
                         irrigation_plan_json, irrigation_last_run_date, pot_strains_json, soil_sensors_json,
                         backend_write_enabled, backend_controller_url, backend_hmac_secret,
-                        growlight_power_alert_enabled, growlight_power_drop_w, created_at, pot_positions_json, vpd_auto_plan_json
-                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::timestamptz, NOW()),%s,%s)
+                        growlight_power_alert_enabled, growlight_power_drop_w, created_at, pot_positions_json, vpd_auto_plan_json, heap_alert_enabled
+                    ) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,COALESCE(%s::timestamptz, NOW()),%s,%s,%s)
                     """,
                     (
                         int(t.get("id") or 0),
@@ -5229,6 +5244,7 @@ def import_config_backup(payload: dict):
                         t.get("created_at"),
                         json.dumps(normalize_pot_positions(t.get("pot_positions") or t.get("pot_positions_json")), ensure_ascii=False),
                         json.dumps(normalize_vpd_plan(t.get("vpd_auto")), separators=(",", ":")),
+                        bool(t.get("heap_alert_enabled", True)),
                     ),
                 )
 
@@ -7059,6 +7075,11 @@ def setup_page(request: Request):
                 </div>
                 <div class=\"tent-form-grid\">
                   <div class=\"tent-config-panel\">
+              <label style=\"display:flex; align-items:center; gap:8px; margin-top:7px;\">
+                <input type=\"checkbox\" id=\"tentHeapAlertEnabled\" checked />
+                <span id=\"tentHeapAlertEnabledLabel\">Enable ESP heap notifications</span>
+              </label>
+              <div id=\"tentHeapAlertHint\" class=\"muted\" style=\"margin-top:6px;\">Controls heap warning and recovery notifications only. Heap monitoring remains active.</div>
               <div id=\"growlightPowerAlertConfigLabel\" class=\"tent-config-panel-title\" style=\"margin-top:12px; opacity:.95; font-weight:700;\">Growlight power warning</div>
               <label style=\"display:flex; align-items:center; gap:8px; margin-top:7px;\">
                 <input type=\"checkbox\" id=\"tentGrowlightPowerAlertEnabled\" />
@@ -7438,6 +7459,8 @@ def setup_page(request: Request):
               cancelTent: 'Cancel',
               addTent: 'Add tent',
               deleteTent: 'Delete',
+              heapAlertEnabled: 'Enable ESP heap notifications',
+              heapAlertHint: 'Controls heap warning and recovery notifications only. Heap monitoring remains active.',
               growlightPowerAlertConfig: 'Growlight power warning',
               growlightPowerAlertEnabled: 'Enable Growlight power-drop warning',
               growlightPowerDrop: 'Warn when power drops by more than',
@@ -7558,6 +7581,8 @@ def setup_page(request: Request):
               cancelTent: 'Abbrechen',
               addTent: 'Zelt hinzufügen',
               deleteTent: 'Löschen',
+              heapAlertEnabled: 'ESP-Heap-Warnung aktivieren',
+              heapAlertHint: 'Schaltet nur Heap-Warnungen und Entwarnungen ein oder aus. Die Heap-Überwachung bleibt aktiv.',
               growlightPowerAlertConfig: 'Growlight-Leistungswarnung',
               growlightPowerAlertEnabled: 'Warnung bei schnellem Growlight-Leistungsabfall aktivieren',
               growlightPowerDrop: 'Warnen, wenn die Leistung um mehr als',
@@ -7627,6 +7652,8 @@ def setup_page(request: Request):
             set('tentsTitle', tSetup('tents'));
             set('potStrainsLabel', tSetup('potStrains'));
             set('soilSensorsSetupLabel', tSetup('soilSensors'));
+            set('tentHeapAlertEnabledLabel', tSetup('heapAlertEnabled'));
+            set('tentHeapAlertHint', tSetup('heapAlertHint'));
             set('growlightPowerAlertConfigLabel', tSetup('growlightPowerAlertConfig'));
             set('tentGrowlightPowerAlertEnabledLabel', tSetup('growlightPowerAlertEnabled'));
             set('tentGrowlightPowerDropLabel', tSetup('growlightPowerDrop'));
@@ -8106,6 +8133,7 @@ def setup_page(request: Request):
               const field = document.getElementById(id);
               if (field) field.checked = false;
             }
+            document.getElementById('tentHeapAlertEnabled').checked = true;
             document.getElementById('tentGrowlightPowerDropW').value = '20';
             document.getElementById('tentMainPass').placeholder = 'Optional Shelly password';
             document.getElementById('tentBackendHmacSecret').placeholder = '64-char lowercase HMAC secret';
@@ -8174,6 +8202,7 @@ def setup_page(request: Request):
                   document.getElementById('tentMainUser').value = tent.shelly_main_user || '';
                   document.getElementById('tentMainPass').value = '';
                   document.getElementById('tentMainPass').placeholder = tent.has_shelly_main_password ? 'Stored - leave blank to keep' : 'Optional Shelly password';
+                  document.getElementById('tentHeapAlertEnabled').checked = tent.heap_alert_enabled !== false;
                   document.getElementById('tentGrowlightPowerAlertEnabled').checked = !!tent.growlight_power_alert_enabled;
                   document.getElementById('tentGrowlightPowerDropW').value = Number(tent.growlight_power_drop_w || 20);
                   document.getElementById('tentBackendWriteEnabled').checked = !!tent.backend_write_enabled;
@@ -9021,6 +9050,7 @@ def setup_page(request: Request):
             const rtsp_url = (document.getElementById('tentRtsp')?.value || '').trim();
             const shelly_main_user = (document.getElementById('tentMainUser')?.value || '').trim();
             const shelly_main_password = (document.getElementById('tentMainPass')?.value || '').trim();
+            const heap_alert_enabled = document.getElementById('tentHeapAlertEnabled')?.checked !== false;
             const growlight_power_alert_enabled = !!document.getElementById('tentGrowlightPowerAlertEnabled')?.checked;
             const growlight_power_drop_w = Number(document.getElementById('tentGrowlightPowerDropW')?.value || 20);
             if (!Number.isFinite(growlight_power_drop_w) || growlight_power_drop_w < 1 || growlight_power_drop_w > 1000) {
@@ -9039,6 +9069,7 @@ def setup_page(request: Request):
             let effectiveSourceUrl = source_url;
             let effectiveRtspUrl = rtsp_url;
             let effectiveShellyMainUser = shelly_main_user;
+            let effectiveHeapAlertEnabled = heap_alert_enabled;
             let effectiveGrowlightPowerAlertEnabled = growlight_power_alert_enabled;
             let effectiveGrowlightPowerDropW = growlight_power_drop_w;
             let effectiveBackendWriteEnabled = backend_write_enabled;
@@ -9056,6 +9087,7 @@ def setup_page(request: Request):
                 effectiveSourceUrl = effectiveSourceUrl || String(fallbackTent.source_url || '').trim();
                 effectiveRtspUrl = effectiveRtspUrl || String(fallbackTent.rtsp_url || '').trim();
                 effectiveShellyMainUser = effectiveShellyMainUser || String(fallbackTent.shelly_main_user || '').trim();
+                effectiveHeapAlertEnabled = fallbackTent.heap_alert_enabled !== false;
                 effectiveGrowlightPowerAlertEnabled = !!fallbackTent.growlight_power_alert_enabled;
                 effectiveGrowlightPowerDropW = Number(fallbackTent.growlight_power_drop_w || 20);
                 effectiveBackendWriteEnabled = !!fallbackTent.backend_write_enabled;
@@ -9090,6 +9122,7 @@ def setup_page(request: Request):
                   rtsp_url: effectiveRtspUrl,
                   shelly_main_user: effectiveShellyMainUser,
                   shelly_main_password,
+                  heap_alert_enabled: effectiveHeapAlertEnabled,
                   growlight_power_alert_enabled: effectiveGrowlightPowerAlertEnabled,
                   growlight_power_drop_w: effectiveGrowlightPowerDropW,
                   backend_write_enabled: effectiveBackendWriteEnabled,

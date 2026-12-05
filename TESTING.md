@@ -1,4 +1,10 @@
-# Testing — v0.421
+# Testing — v0.422
+
+## v0.422
+
+- Verify heap settings, per-tent isolation, backup/restore and DNS override.
+- Run Python, browser and CSP regression tests before release.
+
 
 ## v0.421 — Matching VPD status color
 

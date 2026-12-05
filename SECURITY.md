@@ -1,4 +1,7 @@
-# Security — v0.421
+# Security — v0.422
+
+Heap settings use the existing administrator-only tent management API. DNS overrides are deployment-local.
+
 
 The v0.421 release changes only the dashboard's green `auto` text color to match the existing good VPD assessment in light and dark themes. Authentication, trusted proxies, HMAC writes, API permissions and CSP are unchanged.
 
