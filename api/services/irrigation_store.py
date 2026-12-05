@@ -3,6 +3,9 @@ from contextlib import contextmanager
 import hashlib
 import json
 import time
+
+# attempts counts failed sends: one initial attempt plus at most ten retries.
+MAX_FAILED_ATTEMPTS = 11
 @contextmanager
 def get_conn():
     from db.database import get_conn as connect
@@ -27,12 +30,34 @@ def create_tables(cur):
       CREATE TABLE IF NOT EXISTS irrigation_notifications (
         notification_key TEXT PRIMARY KEY, tent_id INTEGER NOT NULL REFERENCES tents(id) ON DELETE CASCADE,
         payload JSONB NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), sent_at TIMESTAMPTZ);
+        next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), sent_at TIMESTAMPTZ,
+        expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '60 minutes'),
+        discarded_at TIMESTAMPTZ, discard_reason TEXT);
       CREATE TABLE IF NOT EXISTS irrigation_commands (
         tent_id INTEGER NOT NULL REFERENCES tents(id) ON DELETE CASCADE, command_id TEXT NOT NULL,
         controller_url TEXT NOT NULL, expires_at BIGINT NOT NULL, status TEXT NOT NULL,
         PRIMARY KEY(tent_id,command_id));''')
     cur.execute("ALTER TABLE irrigation_controller_state ADD COLUMN IF NOT EXISTS event_error_code TEXT")
+    # Existing rows have no enqueue timestamp. Recover it from the durable event
+    # journal; never mistake a scheduled retry for the time of the event.
+    cur.execute("ALTER TABLE irrigation_notifications ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ")
+    cur.execute("ALTER TABLE irrigation_notifications ADD COLUMN IF NOT EXISTS discarded_at TIMESTAMPTZ")
+    cur.execute("ALTER TABLE irrigation_notifications ADD COLUMN IF NOT EXISTS discard_reason TEXT")
+    cur.execute("""UPDATE irrigation_notifications AS n
+        SET expires_at = LEAST(e.received_at,
+            CASE WHEN jsonb_typeof(e.event->'occurred_at') = 'number'
+                 THEN to_timestamp((e.event->>'occurred_at')::double precision)
+                 ELSE e.received_at END) + INTERVAL '60 minutes'
+        FROM irrigation_events AS e
+        WHERE n.notification_key=e.event_key AND n.expires_at IS NULL""")
+    # Legacy non-event notices have no trustworthy age; expire rather than replay.
+    cur.execute("UPDATE irrigation_notifications SET expires_at=NOW() WHERE expires_at IS NULL")
+    cur.execute("ALTER TABLE irrigation_notifications ALTER COLUMN expires_at SET DEFAULT (NOW() + INTERVAL '60 minutes')")
+    cur.execute("ALTER TABLE irrigation_notifications ALTER COLUMN expires_at SET NOT NULL")
+    cur.execute("""CREATE INDEX IF NOT EXISTS irrigation_notifications_pending_idx
+        ON irrigation_notifications(next_attempt_at)
+        WHERE sent_at IS NULL AND discarded_at IS NULL""")
+
 
 class IrrigationStore:
     @contextmanager
@@ -108,8 +133,9 @@ class IrrigationStore:
                         VALUES(%s,%s,%s,%s,%s,%s::jsonb) ON CONFLICT DO NOTHING RETURNING event_key''',
                         (key,tent_id,url,stream,event['seq'],json.dumps(event)))
                     if cur.fetchone():
-                        cur.execute('''INSERT INTO irrigation_notifications(notification_key,tent_id,payload)
-                            VALUES(%s,%s,%s::jsonb) ON CONFLICT DO NOTHING''',(key,tent_id,json.dumps(notify(event))))
+                        cur.execute('''INSERT INTO irrigation_notifications(notification_key,tent_id,payload,expires_at)
+                            VALUES(%s,%s,%s::jsonb,LEAST(NOW(),to_timestamp(%s)) + INTERVAL '60 minutes')
+                            ON CONFLICT DO NOTHING''',(key,tent_id,json.dumps(notify(event)),event.get('occurred_at')))
                     if event.get('run_id') and event['type'] in ('started','completed','aborted'):
                         cur.execute("UPDATE irrigation_commands SET status=%s WHERE tent_id=%s AND command_id=%s AND controller_url=%s",("aborted" if event["type"]=="aborted" else "accepted",tent_id,event["run_id"],url))
         return events[-1]['seq'] if events else None
@@ -120,12 +146,27 @@ class IrrigationStore:
                 cur.execute('INSERT INTO irrigation_notifications(notification_key,tent_id,payload) VALUES(%s,%s,%s::jsonb) ON CONFLICT DO NOTHING',(key,tent_id,json.dumps(payload)))
 
     def deliver(self,send,limit=8):
+        # Mark terminal rows even when their next retry is still in the future.
+        # SKIP LOCKED avoids racing a different delivery worker.
+        with get_conn() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""WITH expired AS (
+                    SELECT notification_key FROM irrigation_notifications
+                    WHERE sent_at IS NULL AND discarded_at IS NULL
+                      AND (expires_at<=NOW() OR attempts>=%s)
+                    FOR UPDATE SKIP LOCKED)
+                    UPDATE irrigation_notifications AS n
+                    SET discarded_at=NOW(), discard_reason=CASE
+                        WHEN n.expires_at<=NOW() THEN 'expired' ELSE 'retry_limit' END
+                    FROM expired WHERE n.notification_key=expired.notification_key""",
+                    (MAX_FAILED_ATTEMPTS,))
         for _ in range(limit):
             with get_conn() as conn:
                 with conn.cursor() as cur:
                     cur.execute('''SELECT notification_key,payload FROM irrigation_notifications
-                        WHERE sent_at IS NULL AND next_attempt_at<=NOW() ORDER BY next_attempt_at
-                        FOR UPDATE SKIP LOCKED LIMIT 1''')
+                        WHERE sent_at IS NULL AND discarded_at IS NULL AND expires_at>NOW()
+                          AND attempts<%s AND next_attempt_at<=NOW() ORDER BY next_attempt_at
+                        FOR UPDATE SKIP LOCKED LIMIT 1''',(MAX_FAILED_ATTEMPTS,))
                     row=cur.fetchone()
                     if not row: return
                     payload=dict(row[1])
@@ -137,7 +178,12 @@ class IrrigationStore:
                     try: ok=bool(send(**payload))
                     except Exception: ok=False
                     if ok: cur.execute('UPDATE irrigation_notifications SET sent_at=NOW() WHERE notification_key=%s',(row[0],))
-                    else: cur.execute("UPDATE irrigation_notifications SET attempts=attempts+1,next_attempt_at=NOW()+LEAST(3600,15*POWER(2,LEAST(attempts,8))) * INTERVAL '1 second' WHERE notification_key=%s",(row[0],))
+                    else:
+                        cur.execute("""UPDATE irrigation_notifications SET attempts=attempts+1,
+                            next_attempt_at=LEAST(expires_at,clock_timestamp()+LEAST(3600,15*POWER(2,LEAST(attempts,8))) * INTERVAL '1 second'),
+                            discarded_at=CASE WHEN expires_at<=clock_timestamp() OR attempts+1>=%s THEN clock_timestamp() ELSE NULL END,
+                            discard_reason=CASE WHEN expires_at<=clock_timestamp() THEN 'expired' WHEN attempts+1>=%s THEN 'retry_limit' ELSE NULL END
+                            WHERE notification_key=%s""",(MAX_FAILED_ATTEMPTS,MAX_FAILED_ATTEMPTS,row[0]))
 
     def claim_poll(self,tent_id):
         with get_conn() as conn:

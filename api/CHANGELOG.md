@@ -1,3 +1,9 @@
+## v0.423 — Irrigation notification expiry and retry protection
+
+- Limit delivery to 60 minutes and one initial send plus ten retries.
+- Persist discard status and migrate legacy outbox rows without deleting history.
+- Preserve original event timestamps and restart deduplication.
+
 ## v0.422 — Configurable heap alerts and optional DNS
 
 - Per-tent heap warning and recovery notification settings, with telemetry preserved.

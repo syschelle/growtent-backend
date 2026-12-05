@@ -1,4 +1,7 @@
-# Security — v0.422
+# Security — v0.423
+
+Irrigation notification retries are bounded and terminal states persisted. Existing authentication, HMAC, CSP and controller command permissions are unchanged. Delivery is not exactly-once if provider acceptance and database commit diverge.
+
 
 Heap settings use the existing administrator-only tent management API. DNS overrides are deployment-local.
 

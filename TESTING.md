@@ -1,4 +1,10 @@
-# Testing — v0.422
+# Testing — v0.423
+
+## v0.423
+
+- PostgreSQL integration tests: old event expiration, durable retry limit, legacy migration, unknown event time, deduplication and cross-tent delivery. Run with `IRRIGATION_TEST_DATABASE_URL` set to an isolated test database.
+- Python outbox policy tests and existing irrigation regressions.
+
 
 ## v0.422
 

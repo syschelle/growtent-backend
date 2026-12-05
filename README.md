@@ -1183,3 +1183,10 @@ In Setup, ESP heap notifications can be disabled per tent without disabling tele
 DE: `GT_DNS_SERVER` in `.env` setzen und `-f docker-compose.dns.yml`
 nach der Basis-Compose-Datei ergänzen. Ohne Override bleibt Docker-DNS unverändert.
 Heap-Warnungen und Entwarnungen lassen sich je Zelt deaktivieren; Messwerte bleiben erhalten.
+
+
+## Irrigation notification lifetime / Lebensdauer der Bewässerungsmeldungen
+
+Notifications expire after 60 minutes from the original event (receipt time if unknown). One initial attempt and at most ten retries are allowed within that period. Expired and retry-limited entries remain recorded in PostgreSQL with `discarded_at` and `discard_reason`; irrigation history is retained.
+
+Bewässerungsmeldungen verfallen 60 Minuten nach dem Ereignis (bei unbekannter Ereigniszeit ab Empfang). Innerhalb dieser Frist erfolgen höchstens ein Erstversuch und zehn Wiederholungsversuche. Verworfene Nachrichten bleiben in PostgreSQL gespeichert und werden nach Neustarts nicht erneut verschickt. Die Bewässerungshistorie bleibt erhalten.

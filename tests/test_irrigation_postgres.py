@@ -1,5 +1,6 @@
 """Real transaction tests. CI provides an isolated PostgreSQL service."""
 import os
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import date
@@ -37,7 +38,7 @@ def read(sql):
         with conn.cursor() as cur:cur.execute(sql);return cur.fetchall()
 
 def event(seq=1):
-    return {'seq':seq,'type':'started','occurred_at':1794560400,'run_id':'a'*32}
+    return {'seq':seq,'type':'started','occurred_at':int(time.time()),'run_id':'a'*32}
 
 def notice(e):return {'title':'Start','message':'Original event time','priority':0}
 
@@ -86,7 +87,7 @@ def test_cross_worker_lock_and_persistent_manual_identity(store):
 
 def test_provider_retry_gets_retrospective_label_at_delivery(store):
     import time
-    store.warning(1,'delayed',{'title':'Event','message':'Original timestamp.','priority':0,'_occurred_at':int(time.time())-3600,'_delayed':False})
+    store.warning(1,'delayed',{'title':'Event','message':'Original timestamp.','priority':0,'_occurred_at':int(time.time())-120,'_delayed':False})
     sent=[];store.deliver(lambda **payload:sent.append(payload) or True)
     assert 'Nachträglich' in sent[0]['message']
     assert '_occurred_at' not in sent[0]
@@ -121,3 +122,58 @@ def test_analysis_event_read_respects_tent_original_time_and_unknown_receipt(sto
         with conn.cursor() as cur:
             rows=read_irrigation_events(cur,1,start,end)
     assert {r[0]['seq'] for r in rows}=={1,3}
+
+
+def test_old_event_is_journaled_but_never_delivered_after_restart(store):
+    evt=event();evt['occurred_at']=int(time.time())-3700
+    store.ingest(1,'http://esp:8080','stream',[evt],notice)
+    read("UPDATE irrigation_notifications SET next_attempt_at=NOW()+INTERVAL '1 day' RETURNING attempts")
+    sent=[]
+    IrrigationStore().deliver(lambda **kw:sent.append(kw) or True)
+    assert read('SELECT sent_at,discarded_at IS NOT NULL,discard_reason FROM irrigation_notifications')==[(None,True,'expired')]
+    assert read('SELECT count(*) FROM irrigation_events')==[(1,)]
+    store.ingest(1,'http://esp:8080','stream',[evt],notice)
+    IrrigationStore().deliver(lambda **kw:sent.append(kw) or True)
+    assert not sent
+    assert read('SELECT count(*) FROM irrigation_notifications')==[(1,)]
+
+
+def test_retry_limit_is_persistent_and_other_tent_can_send(store):
+    store.ingest(1,'http://esp:8080','stream',[event()],notice)
+    read('UPDATE irrigation_notifications SET attempts=10 RETURNING attempts')
+    calls=[]
+    store.deliver(lambda **kw:calls.append(kw) or False)
+    assert len(calls)==1
+    assert read('SELECT attempts,sent_at,discard_reason FROM irrigation_notifications')==[(11,None,'retry_limit')]
+    read('UPDATE irrigation_notifications SET next_attempt_at=NOW() RETURNING attempts')
+    read('INSERT INTO tents(id) VALUES(2) RETURNING id')
+    store.ingest(2,'http://esp2:8080','stream',[event()],notice)
+    IrrigationStore().deliver(lambda **kw:calls.append(kw) or True)
+    assert len(calls)==2
+    assert read('SELECT tent_id,sent_at IS NOT NULL,discard_reason FROM irrigation_notifications ORDER BY tent_id')==[(1,False,'retry_limit'),(2,True,None)]
+
+
+def test_legacy_migration_preserves_sent_rows_and_recovers_event_age(store):
+    old=event();old['occurred_at']=int(time.time())-7200
+    store.ingest(1,'http://esp:8080','stream',[old],notice)
+    store.ingest(1,'http://esp:8080','stream',[event(2)],notice)
+    store.warning(1,'legacy-warning',notice({}))
+    store.warning(1,'already-sent',notice({}))
+    with db.get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE irrigation_notifications SET sent_at=NOW() WHERE notification_key='already-sent'")
+            cur.execute('ALTER TABLE irrigation_notifications DROP COLUMN expires_at, DROP COLUMN discarded_at, DROP COLUMN discard_reason')
+            create_tables(cur);create_tables(cur)
+    sent=[];IrrigationStore().deliver(lambda **kw:sent.append(kw) or True)
+    assert len(sent)==1
+    assert read('SELECT count(*) FROM irrigation_notifications WHERE sent_at IS NOT NULL AND discarded_at IS NULL')==[(2,)]
+    assert read("SELECT count(*) FROM irrigation_notifications WHERE discard_reason='expired'")==[(2,)]
+    assert read('SELECT count(*) FROM irrigation_events')==[(2,)]
+
+
+def test_unknown_event_time_uses_receipt_and_does_not_change_history(store):
+    evt=event();evt['occurred_at']=None
+    store.ingest(1,'http://esp:8080','stream',[evt],notice)
+    assert read("SELECT expires_at>NOW()+INTERVAL '59 minutes' FROM irrigation_notifications")==[(True,)]
+    sent=[];store.deliver(lambda **kw:sent.append(kw) or True)
+    assert len(sent)==1
