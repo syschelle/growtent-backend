@@ -1,4 +1,9 @@
-# Testing — v0.426
+# Testing — v0.427
+
+- Run `node tests/test_shelly_history_gaps.mjs`: check all five power charts, solid continuous lines across arbitrarily long internal gaps, genuine zero, preserved nulls, original timestamps, no subtitle, actual-only tooltips and unchanged climate gaps. The bundled Chart.js engine computes one real line segment for each chart (minimal canvas context).
+- All five Node suites, Python compilation, CSP and release-note checks passed locally. The existing CI browser geometry test is updated; full backend and Chromium tests remain required.
+
+## v0.426
 
 - Run `PYTHONPATH=api python -m pytest -q tests/test_poll_workers.py` for independent tent jobs, same-tent cooldown, bounded concurrency, fairness, pending-alert exclusion, failure isolation and production wiring. Four test functions passed directly locally (pytest unavailable).
 - Python compilation, CSP and release-note checks and all five existing Node suites passed locally. Full backend, PostgreSQL and browser suites remain required in CI.

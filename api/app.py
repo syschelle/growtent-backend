@@ -58,7 +58,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.426"
+APP_VERSION = "v0.427"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -14604,35 +14604,14 @@ def dashboard_page(request: Request):
             return value===null?null:Number(value.toFixed(1));
           }
 
-          // Display only measured values. Join a short, bounded run of nulls
-          // with a solid line; never extrapolate or bridge a longer outage.
+          // Keep actual timestamps and nulls. Chart.js connects measured endpoints
+          // across gaps for power charts only; no Watt samples are synthesized.
           function shellyChartSeries(timestamps, values){
-            const maxGapMs = 120000;
             const series = [];
-            let previous = null;
-            let pending = [];
             for (let i=0; i<timestamps.length; i++){
               const x = Date.parse(timestamps[i]);
-              if (!Number.isFinite(x)) continue;
-              const y = finiteNumber(values[i]);
-              if (y===null){
-                pending.push({x,y:null});
-                continue;
-              }
-              const shortGap = previous!==null && x-previous.x>=0 && x-previous.x<=maxGapMs;
-              const bridge = shortGap && pending.length>0;
-              if (!bridge){
-                if (pending.length) for (const point of pending) series.push(point);
-                else if (previous!==null && x-previous.x>maxGapMs){
-                  // The entire controller poll may have been absent from history.
-                  series.push({x:previous.x+(x-previous.x)/2,y:null});
-                }
-              }
-              pending = [];
-              previous = {x,y,bridge};
-              series.push(previous);
+              if (Number.isFinite(x)) series.push({x,y:finiteNumber(values[i])});
             }
-            for (const point of pending) series.push(point);
             return series;
           }
 
@@ -14646,14 +14625,13 @@ def dashboard_page(request: Request):
             const timeLabel = value => new Date(value).toLocaleString([], fullDate
               ? { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }
               : { hour:'2-digit', minute:'2-digit' });
-            const bridged = powerHistory && series.some(p => p.bridge);
             return new Chart(ctx, {
               type: 'line',
               data: {
                 labels: powerHistory ? undefined : labels,
                 datasets: [
-                  { label: datasetLabel, data: series, spanGaps:false, borderColor: color, requireLatestValue:powerHistory, tension: lineTension, pointRadius: powerHistory ? ctx => { const i=ctx.dataIndex; return series[i]?.y!==null && (i===0 || series[i-1]?.y===null) && (i===series.length-1 || series[i+1]?.y===null) ? 2 : 0; } : 0, pointHoverRadius: 5, pointHitRadius: 18, yAxisID: 'y' },
-                  { label: '', data: series, spanGaps:false, borderColor: 'rgba(0,0,0,0)', backgroundColor: 'rgba(0,0,0,0)', tension: lineTension, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, yAxisID: 'yR' }
+                  { label: datasetLabel, data: series, spanGaps:powerHistory, borderColor: color, requireLatestValue:powerHistory, tension: lineTension, pointRadius: powerHistory && series.filter(p=>p.y!==null).length===1 ? 2 : 0, pointHoverRadius: 5, pointHitRadius: 18, yAxisID: 'y' },
+                  { label: '', data: series, spanGaps:powerHistory, borderColor: 'rgba(0,0,0,0)', backgroundColor: 'rgba(0,0,0,0)', tension: lineTension, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, yAxisID: 'yR' }
                 ]
               },
               options: {
@@ -14680,7 +14658,6 @@ def dashboard_page(request: Request):
                 plugins: {
                   legend: { labels: legendLabelsWithCurrent() },
                   ...(powerHistory ? {
-                    subtitle: {display:bridged, text:currentLang === 'de' ? 'Kurze Messlücken bis 2 min verbunden' : 'Short measurement gaps up to 2 min connected', color:chartLegendColor()},
                     tooltip: {filter:item => item.datasetIndex === 0 && finiteNumber(item.raw?.y)!==null,
                       callbacks:{title:items => items.length ? timeLabel(items[0].raw.x) : ''}}
                   } : {})
