@@ -1,4 +1,8 @@
-# Security — v0.426
+# Security — v0.427
+
+Presentation-only change for the five power charts. Stored nulls and original measurements remain unchanged; visual connections are not persisted or used in exports, alerts or device control. No new endpoints, permissions or polling changes. Regenerated trusted CSP script hashes.
+
+## v0.426
 
 The bounded polling workers preserve existing source validation, HMAC operations, database permissions and per-tent request ordering. The durable notification outbox retains row locks, retry bounds and expiry. Worker failure diagnostics expose only tent ID, stage, exception class and elapsed duration. No new endpoints, credentials, controller commands or permissions.
 

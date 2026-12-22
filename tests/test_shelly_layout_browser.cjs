@@ -74,8 +74,8 @@ const roles = ['main','light','humidifier','heater','heatmat','fan','exhaust'];
     assert.equal(await page.locator('#shellyDevices > .card').count(),0);
     assert.ok((await page.locator('#shellyDevices').textContent()).trim());
     console.log('Desktop single row, equal widths, narrow scrolling, mobile/tablet/forced mobile, dynamic devices and actions passed');
-    // Real Chart.js line geometry: the short missing sample is connected,
-    // a controller outage without any rows remains an actual break.
+    // Real Chart.js line geometry: both short and long missing runs, and
+    // a controller outage without any rows, remain connected visually.
     const path = require('node:path');
     const source=fs.readFileSync(path.join(__dirname,'../api/app.py'),'utf8');
     function extract(name){
@@ -89,21 +89,21 @@ const roles = ['main','light','humidifier','heater','heatmat','fan','exhaust'];
     await plot.addScriptTag({path:path.join(__dirname,'../api/static/chart.umd.js')});
     await plot.addScriptTag({content:"let currentLang='de';\n"+['finiteNumber','shellyChartSeries','buildSingleChart','legendLabelsWithCurrent','chartLegendColor'].map(extract).join('\n')});
     const result=await plot.evaluate(()=>{
-      const timestamps=[0,20,40,200,220].map(s=>new Date(Date.UTC(2026,0,1)+s*1000).toISOString());
-      const chart=buildSingleChart('power',[],'Light W',[0,null,0,5,null],'#eab308','W',0,timestamps);
+      const timestamps=[0,20,40,2000,2200,2400,2600].map(s=>new Date(Date.UTC(2026,0,1)+s*1000).toISOString());
+      const chart=buildSingleChart('power',[],'Light W',[0,null,0,5,null,2,null],'#eab308','W',0,timestamps);
       chart.update('none');
       const meta=chart.getDatasetMeta(0);
       return {segments:meta.dataset.segments.map(s=>({start:s.start,end:s.end})), parsed:meta._parsed.map(p=>p.y),
         scaleType:chart.scales.x.type, dash:meta.dataset.options.borderDash, subtitle:chart.options.plugins.subtitle.display};
     });
-    assert.deepEqual(result.parsed,[0,0,null,5,null]);
-    assert.ok(result.segments.some(s=>s.start===0&&s.end===1));
-    assert.ok(!result.segments.some(s=>s.start<=1&&s.end>=3));
+    assert.deepEqual(result.parsed,[0,null,0,5,null,2,null]);
+    assert.equal(result.segments.length,1);
+    assert.ok(result.segments[0].start===0&&result.segments[0].end>=5);
     assert.equal(result.scaleType,'linear');
     assert.deepEqual(result.dash,[]);
-    assert.equal(result.subtitle,true);
+    assert.equal(result.subtitle,false);
     await plot.close();
-    console.log('Chart.js solid short connection, long outage break, zero and linear time axis passed');
+    console.log('Chart.js solid connections across all gaps, no subtitle, zero and linear time axis passed');
 
   } finally {await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
