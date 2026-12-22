@@ -1,4 +1,10 @@
-# Testing — v0.424
+# Testing — v0.425
+
+- Run all five Node regression suites, especially `node tests/test_shelly_history_gaps.mjs`: bounded short gaps, real zero, long/no-row outages, missing edges, no fabricated values, actual timestamps, solid lines, large histories and chart configuration.
+- The existing Shelly browser regression now checks actual Chart.js line segments. Local Chromium could not start (browser executable missing); CI browser and full backend suites remain required.
+- Verify the original polling interval, raw history/export, and climate/VPD chart behavior remain unchanged.
+
+## v0.424
 
 Local verification: 559 Python tests passed, 18 skipped, 4 FastAPI deprecation warnings. Grow Guide Chromium checks and CSP/release-notes checks passed. Docker build and live deployment not run.
 
