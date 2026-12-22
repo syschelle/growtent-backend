@@ -1,4 +1,11 @@
-# Testing — v0.427
+# Testing — v0.428
+
+- Run `PYTHONPATH=api python tests/test_shelly_history.py`: independent acquisition, failure/zero handling, alias deduplication, safe LAN origins, cache expiry, separate timestamps, legacy cutover and production wiring. Five tests pass locally; an isolated PostgreSQL integration test requires `IRRIGATION_TEST_DATABASE_URL` (CI).
+- Run `PYTHONPATH=api python tests/test_shelly_pm1.py` and all five Node suites, including the actual bundled Chart.js line geometry, whole-Watt power history, unchanged live card precision and climate/VPD checks.
+- Python compilation, release-note and CSP checks pass locally. Full pytest, PostgreSQL, Chromium and production/device tests remain required.
+- After deployment, verify new rows accumulate in `shelly_history` while the dashboard is closed and when the ESP state endpoint is unavailable. Actual Shelly outages must remain null. Verify a successful manual toggle updates the cache without a further read.
+
+## v0.427
 
 - Run `node tests/test_shelly_history_gaps.mjs`: check all five power charts, solid continuous lines across arbitrarily long internal gaps, genuine zero, preserved nulls, original timestamps, no subtitle, actual-only tooltips and unchanged climate gaps. The bundled Chart.js engine computes one real line segment for each chart (minimal canvas context).
 - All five Node suites, Python compilation, CSP and release-note checks passed locally. The existing CI browser geometry test is updated; full backend and Chromium tests remain required.

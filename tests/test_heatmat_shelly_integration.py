@@ -8,7 +8,7 @@ def _app_text():
 def test_heatmat_is_known_read_only_shelly_device():
     text = _app_text()
     assert 'keys = ["main", "light", "humidifier", "heater", "heatmat", "fan", "exhaust"]' in text
-    assert 'base = ["main", "light", "humidifier", "heater", "heatmat", "fan", "exhaust"]' in text
+    assert 'ROLES = ("main", "light", "humidifier", "heater", "heatmat", "fan", "exhaust")' in (Path(__file__).parents[1] / "api/services/shelly_history.py").read_text()
     assert "const base = ['main', 'light', 'humidifier', 'heater', 'heatmat', 'fan', 'exhaust'];" in text
     # Heat mat must remain monitoring-only: it is intentionally absent from toggle allow-lists.
     assert "const allowed = ['main', 'light', 'humidifier', 'heater', 'fan', 'exhaust'];" in text
