@@ -152,6 +152,8 @@ Entwicklung einer gesunden Keimwurzel und eines stabilen Sämlings.
 - Licht: Für die Keimung selbst nicht erforderlich
 - VPD: Noch nicht relevant, solange keine funktionsfähigen Blätter vorhanden sind
 
+**pH / EC:** Substratabhängige pH-Orientierung siehe Kapitel 14; kein allgemeiner EC-Sollwert für diese Phase.
+
 ### Vorgehen
 
 1. Ein geeignetes, lockeres Anzuchtsubstrat vorbereiten und leicht befeuchten.
@@ -193,6 +195,8 @@ Bildung eines funktionierenden Wurzelsystems bei möglichst geringem Wasserverlu
 | Beleuchtung | 18/6 |
 | Lichtstärke | 100–250 PPFD |
 
+**pH / EC:** Substratabhängige pH-Orientierung siehe Kapitel 14; kein allgemeiner EC-Sollwert für diese Phase.
+
 ### Vorgehen
 
 1. Einen gesunden Trieb einer vegetativ wachsenden Mutterpflanze auswählen.
@@ -233,6 +237,8 @@ Aufbau der ersten echten Blätter und eines tragfähigen Wurzelsystems.
 - Licht: 18/6
 - PPFD: 100–300 µmol/m²/s
 
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 0,4–0,8, Kokos/Hydro 0,4–0,8 mS/cm. Nur Orientierungswerte.
+
 ### Pflege
 
 - Kleine Wassermengen angepasst an die Größe des Wurzelballens verwenden.
@@ -272,6 +278,8 @@ Kräftiges Wachstum von Wurzeln, Haupttrieb und Seitenzweigen.
 - Licht: 18/6
 - PPFD: 300–500 µmol/m²/s
 
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 0,8–1,2, Kokos/Hydro 0,8–1,2 mS/cm. Nur Orientierungswerte.
+
 ### Pflege
 
 - Bewässerung an den tatsächlichen Wasserverbrauch anpassen.
@@ -307,6 +315,8 @@ Aufbau einer stabilen Pflanzenstruktur und ausreichenden Blattfläche für die s
 - VPD-Planungswert: 1,1 kPa
 - Licht: 18/6
 - PPFD: 400–600 µmol/m²/s
+
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 1,0–1,4, Kokos/Hydro 1,2–1,6 mS/cm. Nur Orientierungswerte.
 
 ### Pflege
 
@@ -348,6 +358,8 @@ Gesunder Übergang vom vegetativen Wachstum zur Blütenbildung.
 - Autoflower: meist 18/6
 - PPFD: etwa 500–700 µmol/m²/s
 
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 1,2–1,6, Kokos/Hydro 1,4–1,8 mS/cm. Nur Orientierungswerte.
+
 ### Entwicklung
 
 - Deutliche Streckung von Haupttrieb und Seitenzweigen.
@@ -382,6 +394,8 @@ Entwicklung gesunder Blütenstände und stabiler Seitentriebe.
 - VPD-Planungswert: 1,25 kPa
 - PPFD: 600–800 µmol/m²/s
 
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 1,2–1,6, Kokos/Hydro 1,4–1,8 mS/cm. Nur Orientierungswerte.
+
 ### Entwicklung
 
 - Mehr sichtbare Blütenansätze.
@@ -414,6 +428,8 @@ Gesunde Weiterentwicklung der Blüten bei möglichst geringem Schimmelrisiko.
 - VPD: 1,3–1,5 kPa
 - VPD-Planungswert: 1,4 kPa
 - PPFD: 600–900 µmol/m²/s
+
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 1,4–1,8, Kokos/Hydro 1,6–2,2 mS/cm. Nur Orientierungswerte.
 
 ### Entwicklung
 
@@ -451,6 +467,8 @@ Reifeentwicklung unter stabilen und möglichst schimmelarmen Bedingungen.
 - VPD-Orientierungsbereich: 1,4–1,6 kPa
 - VPD-Planungswert: 1,5 kPa
 - Licht: Unveränderter Blütezyklus
+
+**pH / EC (Kapitel 14):** pH Erde 6,0–7,0, Kokos/Hydro 5,5–6,5. EC der mineralischen Nährlösung: Erde 1,0–1,4, Kokos/Hydro 1,2–1,6 mS/cm. Nur Orientierungswerte.
 
 ### Entwicklung
 
@@ -582,6 +600,25 @@ Mit zunehmender Blütenbildung verändert sich der Nährstoffbedarf. Düngerplä
 - Überdüngung kann ähnliche Symptome wie ein Nährstoffmangel erzeugen.
 - Vor einer Korrektur Wasserhaushalt, pH-Wert, Temperatur und Wurzelzustand prüfen.
 - Eine mehrtägige Zwangsspülung unmittelbar vor der Ernte ist kein allgemein belegtes Muss.
+
+### 14.4 pH- und EC-Referenz über die Growphasen
+
+Die Tabelle ergänzt die pH-Orientierung aus Kapitel 14.2. Die pH-Bereiche bleiben substratabhängig; die EC-Spalten zeigen **Gesamt-EC der mineralischen Gieß- oder Nährlösung in mS/cm** einschließlich Ausgangswasser, nicht Substrat- oder Drain-EC. Die Bereiche sind Praxisorientierungen nach Quelle 14; Stretch und frühe Blüte teilen sich bewusst einen Bereich. Die Wochenzuordnung ist die Einteilung dieses Guides, keine wissenschaftlich validierte Feinabstufung.
+
+| Phase | pH Erde | pH Kokos | pH Hydro | EC Erde | EC Kokos | EC Hydro |
+|---|---:|---:|---:|---:|---:|---:|
+| Samenkeimung | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | – | – | – |
+| Stecklinge, unbewurzelt | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | – | – | – |
+| Sämling / bewurzelte Jungpflanze | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 0,4–0,8 | 0,4–0,8 | 0,4–0,8 |
+| Vegetativ – früh | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 0,8–1,2 | 0,8–1,2 | 0,8–1,2 |
+| Vegetativ – spät | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 1,0–1,4 | 1,2–1,6 | 1,2–1,6 |
+| Blüte Woche 1–2 – Stretch | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 1,2–1,6 | 1,4–1,8 | 1,4–1,8 |
+| Blüte Woche 3–4 – früh | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 1,2–1,6 | 1,4–1,8 | 1,4–1,8 |
+| Blüte Woche 5–7 – mittel | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 1,4–1,8 | 1,6–2,2 | 1,6–2,2 |
+| Blüte Woche 8+ – spät | 6,0–7,0 | 5,5–6,5 | 5,5–6,5 | 1,0–1,4 | 1,2–1,6 | 1,2–1,6 |
+| Ernte / Trocknung / Curing | – | – | – | – | – | – |
+
+Bei vorgedüngter oder organisch versorgter Erde sind die EC-Werte keine Dosiervorgabe; EC erfasst gelöste Ionen, nicht sämtliche organisch gebundenen Nährstoffe. Messungen von Ausgangswasser, Nährlösung und Drain getrennt dokumentieren. EC ist temperaturabhängig; Messwerte möglichst auf 25 °C beziehen (ATC bzw. Herstellerangabe). Höhere EC-Werte bedeuten nicht automatisch bessere Nährstoffversorgung; siehe auch die hydroponische Studie in Quelle 15.
 
 ---
 
@@ -796,6 +833,9 @@ Die Anleitung fasst gängige Empfehlungen aus Anbauleitfäden und wissenschaftli
 11. [Elevated Relative Humidity Significantly Decreases Cannabinoid Concentrations While Delaying Flowering Development (2025)](https://pmc.ncbi.nlm.nih.gov/articles/PMC12666426/)
 12. [Postharvest Drying and Curing Affect Cannabinoid Contents and Microbial Levels in Industrial Hemp (2025)](https://www.mdpi.com/2223-7747/14/3/414)
 13. [VPD-Rechner mit Blatt-Temperaturkorrektur](https://www.watervaporpressure.com/vapor-pressure-deficit-calculator/)
+
+14. [FertiQi – EC & pH Chart per Growth Stage (practical reference)](https://www.fertiqi.com/ec-ph-chart/)
+15. [Elevated root-zone P and nutrient concentration do not increase yield or cannabinoids in medical cannabis (2025)](https://doi.org/10.3389/fpls.2025.1433985)
 
 ---
 

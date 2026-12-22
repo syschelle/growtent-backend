@@ -152,6 +152,8 @@ Develop a healthy taproot and a stable seedling.
 - Light: Not required for germination itself
 - VPD: Not yet relevant while no functional leaves are present
 
+**pH / EC:** See chapter 14 for medium-dependent pH guidance; no universal EC target for this stage.
+
 ### Procedure
 
 1. Prepare a suitable loose seed-starting medium and lightly moisten it.
@@ -193,6 +195,8 @@ Develop a functioning root system with as little water loss as possible.
 | Lighting | 18/6 |
 | Light intensity | 100–250 PPFD |
 
+**pH / EC:** See chapter 14 for medium-dependent pH guidance; no universal EC target for this stage.
+
 ### Procedure
 
 1. Choose a healthy shoot from a vegetatively growing mother plant.
@@ -233,6 +237,8 @@ Build the first true leaves and a viable root system.
 - Lighting: 18/6
 - PPFD: 100–300 µmol/m²/s
 
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 0.4–0.8, coco/hydro 0.4–0.8 mS/cm. Guidance only.
+
 ### Care
 
 - Use small amounts of water according to the size of the root ball.
@@ -272,6 +278,8 @@ Vigorous root, main-stem and side-branch growth.
 - Lighting: 18/6
 - PPFD: 300–500 µmol/m²/s
 
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 0.8–1.2, coco/hydro 0.8–1.2 mS/cm. Guidance only.
+
 ### Care
 
 - Match watering to actual consumption.
@@ -307,6 +315,8 @@ Build a stable plant structure and sufficient leaf area for subsequent flowering
 - VPD planning value: 1.1 kPa
 - Lighting: 18/6
 - PPFD: 400–600 µmol/m²/s
+
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 1.0–1.4, coco/hydro 1.2–1.6 mS/cm. Guidance only.
 
 ### Care
 
@@ -348,6 +358,8 @@ A healthy transition from vegetative growth to flower formation.
 - Autoflower: usually 18/6
 - PPFD: approx. 500–700 µmol/m²/s
 
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 1.2–1.6, coco/hydro 1.4–1.8 mS/cm. Guidance only.
+
 ### Development
 
 - Strong elongation of main stems and side branches.
@@ -382,6 +394,8 @@ Healthy inflorescences and stable side branches.
 - VPD planning value: 1.25 kPa
 - PPFD: 600–800 µmol/m²/s
 
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 1.2–1.6, coco/hydro 1.4–1.8 mS/cm. Guidance only.
+
 ### Development
 
 - More visible flower sites.
@@ -414,6 +428,8 @@ Healthy ongoing flower development with as little mold risk as possible.
 - VPD: 1.3–1.5 kPa
 - VPD planning value: 1.4 kPa
 - PPFD: 600–900 µmol/m²/s
+
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 1.4–1.8, coco/hydro 1.6–2.2 mS/cm. Guidance only.
 
 ### Development
 
@@ -451,6 +467,8 @@ Maturation under stable conditions with minimal mold risk.
 - VPD guidance range: 1.4–1.6 kPa
 - VPD planning value: 1.5 kPa
 - Lighting: Continue the established flowering cycle
+
+**pH / EC (chapter 14):** pH soil 6.0–7.0, coco/hydro 5.5–6.5. Mineral nutrient solution EC: soil 1.0–1.4, coco/hydro 1.2–1.6 mS/cm. Guidance only.
 
 ### Development
 
@@ -582,6 +600,25 @@ Nutrient demand changes as flowers develop. Adjust feeding plans to the growing 
 - Overfertilization can create symptoms similar to nutrient deficiencies.
 - Before making a correction, check water balance, pH, temperature and root condition.
 - A forced multiday flush immediately before harvest is not a universally proven necessity.
+
+### 14.4 pH and EC reference across growth stages
+
+This table complements the pH guidance in chapter 14.2. pH ranges depend on medium; EC columns show **total mineral feed solution EC in mS/cm**, including source water, not substrate or runoff EC. Ranges are practical guidance from source 14; stretch and early flowering intentionally share a range. Week mapping follows this guide and is not a scientifically validated subdivision.
+
+| Stage | Soil pH | Coco pH | Hydro pH | Soil EC | Coco EC | Hydro EC |
+|---|---:|---:|---:|---:|---:|---:|
+| Seed germination | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | – | – | – |
+| Cuttings, unrooted | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | – | – | – |
+| Seedling / rooted young plant | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 0.4–0.8 | 0.4–0.8 | 0.4–0.8 |
+| Vegetative – early | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 0.8–1.2 | 0.8–1.2 | 0.8–1.2 |
+| Vegetative – late | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 1.0–1.4 | 1.2–1.6 | 1.2–1.6 |
+| Flowering weeks 1–2 – stretch | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 1.2–1.6 | 1.4–1.8 | 1.4–1.8 |
+| Flowering weeks 3–4 – early | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 1.2–1.6 | 1.4–1.8 | 1.4–1.8 |
+| Flowering weeks 5–7 – mid | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 1.4–1.8 | 1.6–2.2 | 1.6–2.2 |
+| Flowering weeks 8+ – late | 6.0–7.0 | 5.5–6.5 | 5.5–6.5 | 1.0–1.4 | 1.2–1.6 | 1.2–1.6 |
+| Harvest / drying / curing | – | – | – | – | – | – |
+
+For pre-fertilized or organically fed soil, these EC values are not a dosing instruction: EC measures dissolved ions, not all organically bound nutrients. Record source water, feed solution and runoff separately. EC depends on temperature; reference measurements to 25 °C where possible (ATC or meter instructions). Higher EC does not necessarily mean better nutrition; see the hydroponic study in source 15.
 
 ---
 
@@ -796,6 +833,9 @@ This guide summarizes common recommendations from cultivation guides and scienti
 11. [Elevated Relative Humidity Significantly Decreases Cannabinoid Concentrations While Delaying Flowering Development (2025)](https://pmc.ncbi.nlm.nih.gov/articles/PMC12666426/)
 12. [Postharvest Drying and Curing Affect Cannabinoid Contents and Microbial Levels in Industrial Hemp (2025)](https://www.mdpi.com/2223-7747/14/3/414)
 13. [VPD Calculator with Leaf-Temperature Correction](https://www.watervaporpressure.com/vapor-pressure-deficit-calculator/)
+
+14. [FertiQi – EC & pH Chart per Growth Stage (practical reference)](https://www.fertiqi.com/ec-ph-chart/)
+15. [Elevated root-zone P and nutrient concentration do not increase yield or cannabinoids in medical cannabis (2025)](https://doi.org/10.3389/fpls.2025.1433985)
 
 ---
 

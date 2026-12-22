@@ -1,12 +1,9 @@
-# GrowTent Backend v0.423
+# GrowTent Backend v0.424
 
-## Irrigation notification expiry and retry protection
+## Grow Guide — pH, EC and temperature units
 
-- Stop delivering irrigation notifications 60 minutes after the original event, or after receipt if its time is unknown. A future controller timestamp cannot extend the lifetime beyond receipt plus 60 minutes.
-- Allow one initial send and at most ten retries, within the same 60-minute window.
-- Persist discarded notifications with timestamp and reason (`expired` or `retry_limit`). Never replay discarded or successfully sent entries during normal restart recovery.
-- Automatically migrate existing outbox entries using the durable event journal. Legacy non-event notices with unknown age are expired conservatively.
-- Preserve irrigation events, deduplication keys, and the original event timestamp in notifications. No controller firmware update required.
-- Preserve v0.422 heap notification settings and optional DNS configuration.
-
-Delivery remains at-least-once if the provider accepts a request but its response or the database commit is lost.
+- Add a bilingual pH and EC reference across growth stages and growing media (soil, coco and hydroponics), with compact references in the individual phase chapters.
+- Distinguish total mineral feed EC from source-water, substrate and runoff measurements; provide source links and describe the limitations of practical reference ranges.
+- Add a Celsius/Fahrenheit selector using the existing `gt_temp_unit` preference. Convert all guide temperature values and ranges, including temperature differences, without changing VPD, pH or EC.
+- Preserve all 20 chapters, search, responsive layout and light/dark themes.
+- Keep the guide read-only; no controller commands, database migration or firmware changes.
