@@ -5,8 +5,8 @@ const context=vm.createContext({});
 vm.runInContext(['finiteNumber','shellyHistoryPower'].map(extract).join('\n'),context);
 for(const key of ['mainW','lightW','humidifierW','heatmatW','exhaustW']){
  context.key=key;context.points=[{[key]:4.8},{[key]:null},{[key]:4.7},{[key]:0},{}, {[key]:''},{[key]:false},{[key]:'5.12'}];
- assert.deepEqual(Array.from(vm.runInContext('points.map(p=>shellyHistoryPower(p,key))',context)),[4.8,null,4.7,0,null,null,null,5.1]);
- assert.ok(source.includes("const "+key+" = points.map(p => shellyHistoryPower(p,'"+key+"'));"));
+ assert.deepEqual(Array.from(vm.runInContext('points.map(p=>shellyHistoryPower(p,key))',context)),[5,null,5,0,null,null,null,5]);
+ assert.ok(source.includes("const "+key+" = rowsForPower('"+key+"').map(p => shellyHistoryPower(p,'"+key+"'));"));
 }
 console.log('Production Shelly history mappers: missing remains null, true zero remains zero for all five power series');
 
@@ -38,6 +38,8 @@ context.currentLang='de';
 context.timestamps=stamps([0,20,40,2000,2200]);context.values=[0,null,0,5,null];
 vm.runInContext("buildSingleChart('lightWChart', [], 'Light W', values, '#ff0', 'W', 0, timestamps)",context);
 assert.equal(chartConfig.options.scales.x.type,'linear');
+assert.equal(chartConfig.options.scales.y.ticks.precision,0);
+assert.equal(chartConfig.data.datasets[0].legendDecimals,0);
 assert.deepEqual(Array.from(chartConfig.data.datasets[0].data,p=>p.y),[0,null,0,5,null]);
 assert.ok(chartConfig.data.datasets.every(ds=>ds.spanGaps===true));
 assert.equal(chartConfig.data.datasets[0].segment,undefined);
@@ -49,7 +51,7 @@ assert.equal(chartConfig.options.plugins.tooltip.filter({datasetIndex:0,raw:{y:0
 assert.equal(chartConfig.options.plugins.tooltip.filter({datasetIndex:0,raw:{y:null}}),false);
 assert.equal(chartConfig.options.plugins.legend.labels.generateLabels({data:chartConfig.data})[0].text,'Light W: -');
 for(const chart of ['mainWChart','lightWChart','humidifierWChart','heatmatWChart','exhaustWChart']){
- assert.match(source,new RegExp("buildSingleChart\\('"+chart+"'[^\\n]*historyTimestamps\\)"));
+ assert.match(source,new RegExp("buildSingleChart\\('"+chart+"'[^\\n]*historyTimestamps\\?\\.[a-zA-Z]+\\)"));
 }
 vm.runInContext("buildSingleChart('extTempChart', ['a','b','c'], 'Temperature', [20,null,21], '#ff0', 'C')",context);
 assert.ok(chartConfig.data.datasets.every(ds=>ds.spanGaps===false));

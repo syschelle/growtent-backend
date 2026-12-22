@@ -1,4 +1,8 @@
-# Security — v0.427
+# Security — v0.428
+
+The existing authenticated dashboard direct-all endpoint now reads a bounded-age database cache, rather than issuing outbound requests per client. Background workers issue read-only status requests to validated private-LAN device origins from the latest stored controller configuration; userinfo, paths, query strings, unsafe hosts and redirects are rejected. Authentication fallbacks are limited to authentication failures, and logs contain only tent IDs and exception classes. As with other device sources, restrict container egress to the trusted LAN; DNS validation alone does not eliminate DNS rebinding risk. No new permissions or control writes are introduced. New history rows are tent-scoped, contain only normalized readings/device metadata (no credentials), follow existing retention, and cascade on tent deletion. Raw measurement precision is preserved. Regenerated trusted CSP script hashes.
+
+## v0.427
 
 Presentation-only change for the five power charts. Stored nulls and original measurements remain unchanged; visual connections are not persisted or used in exports, alerts or device control. No new endpoints, permissions or polling changes. Regenerated trusted CSP script hashes.
 

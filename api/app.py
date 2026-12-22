@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from models.schemas import AirSensorSettings, ExhaustVpdPlanPayload, GrowProfilePatch, IrrigationPlanPayload, ManualIrrigationPayload, StrainPayload, TentPayload, CameraPositionsPayload, normalize_flowering_weeks
 from services.shelly_status import parse_rpc_status
+from services import shelly_history
 from services.analysis_export import build_analysis_export, read_irrigation_events, HOURS as ANALYSIS_EXPORT_HOURS
 from services.analysis_archive import get_camera_jpeg, make_analysis_zip, _hdr_style_camera_jpeg, MAX_CAMERA_FETCH_BYTES
 from services.pot_markers import normalize_pot_positions
@@ -58,7 +59,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.427"
+APP_VERSION = "v0.428"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -1677,6 +1678,7 @@ def init_db():
                 );
                 """
             )
+            shelly_history.create_tables(cur)
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS soil_moisture_alert_state (
@@ -2462,6 +2464,8 @@ def cleanup_old_data():
                 """,
                 (RETENTION_DAYS,),
             )
+            cur.execute("DELETE FROM shelly_history WHERE captured_at < NOW() - (%s || ' days')::interval",
+                        (RETENTION_DAYS,))
 
 
 def _stored_shelly_main_password(tent: dict | None) -> str:
@@ -2508,46 +2512,82 @@ def register_rtsp_stream(tent_id: int, rtsp_url: str):
         print(f"[go2rtc] register failed for tent #{tent_id}")
 
 
+def _latest_shelly_cache(tent_id: int, payload: dict, device=None):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT DISTINCT ON (device) device, captured_at, state
+                FROM shelly_history
+                WHERE tent_id=%s AND (%s::text IS NULL OR device=%s)
+                  AND captured_at >= NOW() - INTERVAL '120 seconds'
+                ORDER BY device, captured_at DESC
+            """, (tent_id, device, device))
+            rows = cur.fetchall()
+    return shelly_history.fresh_states(rows, payload, datetime.now(timezone.utc))
+
+
 def _refresh_main_shelly_in_payload(payload: dict, tent: dict):
+    # Preserve the legacy raw ESP/export projection, but do not perform a
+    # second device read. The authoritative power history has its own clock.
     try:
-        ip = str((payload or {}).get("settings.shelly.main.ip") or "").strip()
-        if not ip:
-            return
-        gen = int((payload or {}).get("settings.shelly.main.gen") or 2)
-        base = ip if ip.startswith("http://") or ip.startswith("https://") else f"http://{ip}"
-        user = (tent.get("shelly_main_user") or "").strip()
-        pw = _stored_shelly_main_password(tent)
-        auth_candidates = _shelly_auth_candidates(user, pw)
+        reading = _latest_shelly_cache(tent["id"], payload, "main").get("main")
+        if reading:
+            for field in ("Watt", "Wh"):
+                if reading.get(field) is not None:
+                    payload[f"cur.shelly.main.{field}"] = reading[field]
+    except Exception:
+        print(f"[main-shelly-cache] tent #{tent.get('id')} unavailable")
 
-        with httpx.Client(timeout=4.0) as client:
-            last_err = None
-            for auth in auth_candidates:
-                try:
-                    if gen >= 2:
-                        r = client.get(f"{base}/rpc/Shelly.GetStatus", auth=auth)
-                        r.raise_for_status()
-                        j = r.json() or {}
-                        sw = (j.get("switch:0") or {})
-                        watt = sw.get("apower")
-                        wh = (sw.get("aenergy") or {}).get("total")
-                    else:
-                        r = client.get(f"{base}/status", auth=auth)
-                        r.raise_for_status()
-                        j = r.json() or {}
-                        meters = j.get("meters") or [{}]
-                        watt = (meters[0] or {}).get("power")
-                        wh = (meters[0] or {}).get("total")
-                    break
-                except Exception as e:
-                    last_err = e
-                    continue
-            else:
-                raise last_err if last_err else RuntimeError("main shelly read failed")
 
-        payload["cur.shelly.main.Watt"] = watt
-        payload["cur.shelly.main.Wh"] = wh
-    except Exception as e:
-        print(f"[main-shelly-refresh] tent #{tent.get('id')} failed: {e}")
+def _store_shelly_sample(tent_id, key, ts, state):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO shelly_history(tent_id, device, captured_at, state)
+                VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING
+            """, (tent_id, key, ts, json.dumps(state) if state is not None else None))
+
+
+def _poll_shelly_history(tent):
+    payload = get_latest_payload_for_tent(tent["id"]) or {}
+    for key, ts, state in shelly_history.collect_samples(payload, tent, _get_shelly_direct_state_for_key):
+        # Commit per-device so a slow/unavailable device cannot delay the
+        # publication of readings already collected from other devices.
+        _store_shelly_sample(tent["id"], key, ts, state)
+
+
+def _remember_shelly_action_reading(tent_id, key, state):
+    # Reuse the status read already performed after a manual switch action.
+    # A history write failure must not turn a successful switch into an error.
+    try:
+        payload = get_latest_payload_for_tent(tent_id) or {}
+        base, gen = shelly_history.device_target(payload, key)
+        safe_state = shelly_history.clean_state(state, base, gen)
+        _store_shelly_sample(tent_id, key, datetime.now(timezone.utc), safe_state)
+    except Exception:
+        print(f"[shelly-history] tent #{tent_id} action sample unavailable")
+
+
+def _power_history(tent_id, minutes, legacy):
+    with get_conn() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                SELECT role.device, first_sample.captured_at
+                FROM unnest(%s::text[]) AS role(device)
+                CROSS JOIN LATERAL (
+                    SELECT captured_at FROM shelly_history
+                    WHERE tent_id=%s AND device=role.device
+                    ORDER BY captured_at LIMIT 1
+                ) AS first_sample
+            """, (list(shelly_history.POWER_FIELDS), tent_id))
+            cutoffs = dict(cur.fetchall())
+            cur.execute("""
+                SELECT device, captured_at, state FROM shelly_history
+                WHERE tent_id=%s AND device=ANY(%s) AND captured_at >= NOW() - (%s || ' minutes')::interval
+                ORDER BY captured_at
+            """, (tent_id, list(shelly_history.POWER_FIELDS), minutes))
+            rows = cur.fetchall()
+    return shelly_history.merge_power_history(legacy, rows, cutoffs)
 
 
 def _parse_light_on_minutes(payload: dict) -> int | None:
@@ -3897,6 +3937,7 @@ def poll_loop():
     from concurrent.futures import ThreadPoolExecutor
     from services.poll_workers import PollWorkers
     workers = PollWorkers(POLL_INTERVAL_SECONDS)
+    shelly_workers = PollWorkers(shelly_history.INTERVAL_SECONDS)
     alert_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="poll-alerts")
     pending_alerts = {}
     active_alerts = None
@@ -3912,6 +3953,10 @@ def poll_loop():
                     next_refresh = now + max(1, POLL_INTERVAL_SECONDS)
                     tents = []
                     tents = list_tent_sources()
+                for key, _, error in shelly_workers.collect():
+                    if error:
+                        print(f"[shelly-history] tent #{key} worker failed: {error}")
+                shelly_workers.dispatch(tents, _poll_shelly_history)
                 for key, result, error in workers.collect():
                     if error:
                         print(f"[poller] tent #{key} worker failed: {error}")
@@ -3941,6 +3986,7 @@ def poll_loop():
             time.sleep(1)
     finally:
         workers.close()
+        shelly_workers.close()
         alert_executor.shutdown(wait=True, cancel_futures=True)
 
 
@@ -6101,7 +6147,8 @@ def history_state(tent_id: int, minutes: int = 360, filter_spikes: int = 1):
         p["hum"] = hum_sm[i]
         p["extTemp"] = ext_f[i]
 
-    return {"tent_id": tent_id, "minutes": minutes, "points": points, "filter_spikes": bool(filter_spikes)}
+    return {"tent_id": tent_id, "minutes": minutes, "points": points,
+            "power_points": _power_history(tent_id, minutes, points), "filter_spikes": bool(filter_spikes)}
 
 
 def _resolve_tent_id_by_device_id(device_id: str) -> int | None:
@@ -6384,7 +6431,7 @@ def _get_shelly_direct_state_for_key(payload: dict, tent: dict | None, key: str)
     user = ((tent or {}).get("shelly_main_user") or "").strip() if tent else ""
     pw = _stored_shelly_main_password(tent)
     auth_candidates = _shelly_auth_candidates(user, pw)
-    with httpx.Client(timeout=4.0) as client:
+    with httpx.Client(timeout=4.0, follow_redirects=False) as client:
         for a in auth_candidates:
             try:
                 if gen >= 2:
@@ -6393,22 +6440,29 @@ def _get_shelly_direct_state_for_key(payload: dict, tent: dict | None, key: str)
                     j = r.json() or {}
                     reading = parse_rpc_status(j)
                     if reading is None:
-                        continue
+                        return None
                     return {**reading, "ip": base, "gen": gen}
                 r = client.get(f"{base}/status", auth=a)
                 r.raise_for_status()
                 j = r.json() or {}
                 relays = j.get("relays") or [{}]
                 meters = j.get("meters") or [{}]
+                relay_on = (relays[0] or {}).get("ison")
+                if not isinstance(relay_on, bool):
+                    return None
                 return {
-                    "isOn": bool((relays[0] or {}).get("ison")),
+                    "isOn": relay_on,
                     "Watt": (meters[0] or {}).get("power"),
                     "Wh": (meters[0] or {}).get("total"),
                     "ip": base,
                     "gen": gen,
                 }
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (401, 403):
+                    continue
+                return None
             except Exception:
-                continue
+                return None
     return None
 
 
@@ -6531,6 +6585,7 @@ def _toggle_shelly_direct_for_key(tent_id: int, key: str):
             raise last_err if last_err else RuntimeError(f"{key} shelly toggle failed")
 
     state = _get_shelly_direct_state_for_key(get_latest_payload_for_tent(tent_id) or {}, tent, key)
+    _remember_shelly_action_reading(tent_id, key, state)
     return {"tent_id": tent_id, "device": key, "direct": True, "state": state}
 
 
@@ -6555,7 +6610,9 @@ def toggle_main_shelly_direct(tent_id: int):
                 continue
         else:
             raise last_err if last_err else RuntimeError("main shelly toggle failed")
-    return get_main_shelly_direct_state(tent_id)
+    state = get_main_shelly_direct_state(tent_id)
+    _remember_shelly_action_reading(tent_id, "main", state)
+    return state
 
 
 def proxy_post_to_tent_action(tent_id: int, path: str):
@@ -6627,21 +6684,9 @@ def shelly_direct_all_state(tent_id: int):
         raise HTTPException(status_code=404, detail="tent not found")
 
     latest = get_latest_payload_for_tent(tent_id) or {}
-    base = ["main", "light", "humidifier", "heater", "heatmat", "fan", "exhaust"]
-    dynamic = []
-    for k in (latest or {}).keys():
-        m = re.match(r"^settings[.]shelly[.]([^.]+)[.]ip$", str(k))
-        if m:
-            dynamic.append(m.group(1))
-    keys = sorted(set(base + dynamic))
-
-    states = {}
-    for k in keys:
-        st = _get_shelly_direct_state_for_key(latest, tent, k)
-        if st:
-            states[k] = st
-
-    return {"ok": True, "checked_at": datetime.now(timezone.utc).isoformat(), "states": states}
+    states = _latest_shelly_cache(tent_id, latest)
+    checked_at = max((st["checked_at"] for st in states.values()), default=None)
+    return {"ok": True, "checked_at": checked_at, "states": states}
 
 
 @app.post("/tents/{tent_id}/actions/shelly/{device}/toggle")
@@ -14601,7 +14646,7 @@ def dashboard_page(request: Request):
 
           function shellyHistoryPower(point,key){
             const value=finiteNumber(point?.[key]);
-            return value===null?null:Number(value.toFixed(1));
+            return value===null?null:Math.round(value);
           }
 
           // Keep actual timestamps and nulls. Chart.js connects measured endpoints
@@ -14630,7 +14675,7 @@ def dashboard_page(request: Request):
               data: {
                 labels: powerHistory ? undefined : labels,
                 datasets: [
-                  { label: datasetLabel, data: series, spanGaps:powerHistory, borderColor: color, requireLatestValue:powerHistory, tension: lineTension, pointRadius: powerHistory && series.filter(p=>p.y!==null).length===1 ? 2 : 0, pointHoverRadius: 5, pointHitRadius: 18, yAxisID: 'y' },
+                  { label: datasetLabel, data: series, spanGaps:powerHistory, borderColor: color, requireLatestValue:powerHistory, legendDecimals:powerHistory ? 0 : undefined, tension: lineTension, pointRadius: powerHistory && series.filter(p=>p.y!==null).length===1 ? 2 : 0, pointHoverRadius: 5, pointHitRadius: 18, yAxisID: 'y' },
                   { label: '', data: series, spanGaps:powerHistory, borderColor: 'rgba(0,0,0,0)', backgroundColor: 'rgba(0,0,0,0)', tension: lineTension, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, yAxisID: 'yR' }
                 ]
               },
@@ -14642,14 +14687,14 @@ def dashboard_page(request: Request):
                   x: { ...(powerHistory ? {type:'linear'} : {}), ticks: { color:'#94a3b8', ...(powerHistory ? {callback:timeLabel} : {}) }, grid:{ color:'rgba(148,163,184,.15)' } },
                   y: {
                     position: 'left',
-                    ticks:{ color: color },
+                    ticks:{ color: color, ...(powerHistory ? {precision:0} : {}) },
                     grid:{ color:'rgba(148,163,184,.15)' },
                     title: { display: true, text: unitLabel, color:'#cbd5e1' },
                     afterFit: (scale) => { scale.width = 56; }
                   },
                   yR: {
                     position: 'right',
-                    ticks:{ color: color },
+                    ticks:{ color: color, ...(powerHistory ? {precision:0} : {}) },
                     grid:{ drawOnChartArea: false },
                     title: { display: true, text: unitLabel, color:'#cbd5e1' },
                     afterFit: (scale) => { scale.width = 56; }
@@ -15125,14 +15170,14 @@ def dashboard_page(request: Request):
               });
             }
             extTempChart = buildSingleChart('extTempChart', labels, `${extTempLabelBase()} ${tempUnitLabel}`, extTemp, '#10b981', tempUnitLabel);
-            mainWChart = buildSingleChart('mainWChart', labels, `${tr('totalConsumption')} W`, mainW, '#ef4444', 'W', 0, historyTimestamps);
-            lightWChart = buildSingleChart('lightWChart', labels, `${tr('lightConsumption')} W`, lightW, '#eab308', 'W', 0, historyTimestamps);
-            humidifierWChart = buildSingleChart('humidifierWChart', labels, `${tr('humidifierConsumption')} W`, humidifierW, '#3b82f6', 'W', 0, historyTimestamps);
+            mainWChart = buildSingleChart('mainWChart', labels, `${tr('totalConsumption')} W`, mainW, '#ef4444', 'W', 0, historyTimestamps?.mainW);
+            lightWChart = buildSingleChart('lightWChart', labels, `${tr('lightConsumption')} W`, lightW, '#eab308', 'W', 0, historyTimestamps?.lightW);
+            humidifierWChart = buildSingleChart('humidifierWChart', labels, `${tr('humidifierConsumption')} W`, humidifierW, '#3b82f6', 'W', 0, historyTimestamps?.humidifierW);
             heatmatWChart = isHeatmatHistoryVisible()
-              ? buildSingleChart('heatmatWChart', labels, `${tr('heatmatConsumption')} W`, heatmatW, '#f97316', 'W', 0, historyTimestamps)
+              ? buildSingleChart('heatmatWChart', labels, `${tr('heatmatConsumption')} W`, heatmatW, '#f97316', 'W', 0, historyTimestamps?.heatmatW)
               : null;
             exhaustWChart = isExhaustHistoryVisible()
-              ? buildSingleChart('exhaustWChart', labels, `${tr('exhaustConsumption')} W`, exhaustW, '#14b8a6', 'W', 0, historyTimestamps)
+              ? buildSingleChart('exhaustWChart', labels, `${tr('exhaustConsumption')} W`, exhaustW, '#14b8a6', 'W', 0, historyTimestamps?.exhaustW)
               : null;
 
             const heapCtx = document.getElementById('heapChart');
@@ -15215,7 +15260,7 @@ def dashboard_page(request: Request):
               const dj = await dr.json().catch(() => ({}));
               if (dr.ok && dj?.ok && dj?.states) {
                 gotDirectShelly = true;
-                const directCheckedAt = dj?.checked_at || new Date().toISOString();
+                const directCheckedAt = dj?.checked_at;
                 Object.entries(dj.states).forEach(([k, st]) => {
                   applyDirectShellyReading(d,k,st);
 
@@ -15224,10 +15269,10 @@ def dashboard_page(request: Request):
                   const wattNum = Number(st?.Watt);
                   const isActive = (st?.isOn === true) || (Number.isFinite(wattNum) && wattNum > 0.5);
                   if (isActive) {
-                    shellyLastActivityDirect[k] = directCheckedAt;
+                    shellyLastActivityDirect[k] = st.checked_at || directCheckedAt;
                   }
                 });
-                if (dj?.states?.main) shellyMainDirectTs = directCheckedAt;
+                if (dj?.states?.main) shellyMainDirectTs = dj.states.main.checked_at || directCheckedAt;
               }
             } catch {}
 
@@ -15538,12 +15583,15 @@ def dashboard_page(request: Request):
             let usedMinutes = minutes;
             let j = await fetchHistory(usedMinutes);
             let points = j.points || [];
+            let powerPoints = j.power_points || {};
+            const hasPowerHistory = () => Object.values(powerPoints).some(series => series.length);
 
             // Robust fallback: if no points in selected window, use the widest window.
-            if (!points.length && usedMinutes < 10080) {
+            if (!points.length && !hasPowerHistory() && usedMinutes < 10080) {
               usedMinutes = 10080;
               j = await fetchHistory(usedMinutes);
               points = j.points || [];
+              powerPoints = j.power_points || {};
             }
 
             const nowLocal = new Date();
@@ -15554,10 +15602,12 @@ def dashboard_page(request: Request):
             // For "today" consumption, always use data since 00:00 local time,
             // independent from the currently selected chart range.
             let pointsToday = points;
+            let powerToday = powerPoints.mainW || points;
             if (usedMinutes < minutesSinceMidnight) {
               try {
                 const jToday = await fetchHistory(minutesSinceMidnight);
                 pointsToday = jToday.points || [];
+                powerToday = jToday.power_points?.mainW || pointsToday;
               } catch {
                 pointsToday = points;
               }
@@ -15571,12 +15621,13 @@ def dashboard_page(request: Request):
             };
             const todayPoints = pointsToday
               .filter(p => p && p.t && isSameLocalDay(p.t));
-            const todayWh = todayPoints
-              .map(p => Number(p.mainWh))
-              .filter(v => Number.isFinite(v));
+            const todayWh = powerToday
+              .filter(p => p && p.t && isSameLocalDay(p.t))
+              .map(p => finiteNumber(p.mainWh))
+              .filter(v => v !== null);
             const todayCost = todayPoints
-              .map(p => Number(p.mainCost))
-              .filter(v => Number.isFinite(v));
+              .map(p => finiteNumber(p.mainCost))
+              .filter(v => v !== null);
             if (todayWh.length >= 2) {
               const startWh = todayWh[0];
               const endWh = todayWh[todayWh.length - 1];
@@ -15601,7 +15652,7 @@ def dashboard_page(request: Request):
             txt('vpdLastChange', `${tr('lastChange')} ${formatShellyChangeTime(vpdChangeTs)}`);
             txt('extTempLastChange', `${tr('lastChange')} ${formatShellyChangeTime(extTempChangeTs)}`);
 
-            if (!points.length) {
+            if (!points.length && !hasPowerHistory()) {
               txt('status', currentLang === 'de' ? 'Keine Verlaufsdaten verfügbar.' : 'No history data available.');
               setHistoryOverlays('');
               buildCharts([], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []);
@@ -15688,13 +15739,25 @@ def dashboard_page(request: Request):
               const converted = convertTempFromC(c);
               return Number.isFinite(converted) ? Number(converted.toFixed(1)) : null;
             });
-            const mainW = points.map(p => shellyHistoryPower(p,'mainW'));
-            const lightW = points.map(p => shellyHistoryPower(p,'lightW'));
-            const humidifierW = points.map(p => shellyHistoryPower(p,'humidifierW'));
-            const heatmatW = points.map(p => shellyHistoryPower(p,'heatmatW'));
+            // Each direct power series has its own measurement timestamps.
+            // Older API responses and pre-upgrade records remain supported.
+            const rowsForPower = key => powerPoints[key] || points;
+            const powerTimestamps = {};
+            for (const key of ['mainW','lightW','humidifierW','heatmatW','exhaustW']) {
+              const rows = rowsForPower(key);
+              powerTimestamps[key] = rows.map(p => p.t);
+              if (rows.some(p => shellyHistoryPower(p,key) !== null)) {
+                const overlay = document.getElementById('historyOverlay'+key[0].toUpperCase()+key.slice(1));
+                if (overlay) { overlay.textContent = ''; overlay.style.display = 'none'; }
+              }
+            }
+            const mainW = rowsForPower('mainW').map(p => shellyHistoryPower(p,'mainW'));
+            const lightW = rowsForPower('lightW').map(p => shellyHistoryPower(p,'lightW'));
+            const humidifierW = rowsForPower('humidifierW').map(p => shellyHistoryPower(p,'humidifierW'));
+            const heatmatW = rowsForPower('heatmatW').map(p => shellyHistoryPower(p,'heatmatW'));
             const heatmatHasHistoryValues = heatmatW.some((value) => finiteNumber(value)!==null);
             setHeatmatHistoryVisible(heatmatHistoryConfigured || heatmatHasHistoryValues);
-            const exhaustW = points.map(p => shellyHistoryPower(p,'exhaustW'));
+            const exhaustW = rowsForPower('exhaustW').map(p => shellyHistoryPower(p,'exhaustW'));
             const exhaustHasHistoryValues = exhaustW.some((value) => finiteNumber(value)!==null);
             setExhaustHistoryVisible(exhaustHistoryConfigured || exhaustHasHistoryValues);
             const alphaTemp = points.map(p => {
@@ -15721,7 +15784,7 @@ def dashboard_page(request: Request):
               const n = Number(p.sysHeapSize);
               return Number.isFinite(n) ? Math.round(n) : null;
             });
-            buildCharts(labels, temp, hum, vpd, extTemp, mainW, lightW, humidifierW, heatmatW, exhaustW, alphaTemp, alphaHum, tempRawSeries, humRawSeries, heapFreeSeries, heapMinSeries, heapLargestSeries, heapSizeSeries, soilSeries, points.map(p => p.t));
+            buildCharts(labels, temp, hum, vpd, extTemp, mainW, lightW, humidifierW, heatmatW, exhaustW, alphaTemp, alphaHum, tempRawSeries, humRawSeries, heapFreeSeries, heapMinSeries, heapLargestSeries, heapSizeSeries, soilSeries, powerTimestamps);
           }
 
           async function loadTentNav(){
