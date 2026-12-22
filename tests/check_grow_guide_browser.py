@@ -21,7 +21,7 @@ def check(browser, screenshot_dir=None):
     page.on('pageerror', lambda e: errors.append(str(e)))
     mock_storage = '''<script>
       Object.defineProperty(window,'localStorage',{configurable:true,value:{
-        values:{gt_theme:'dark',gt_lang:'de'},
+        values:{gt_theme:'dark',gt_lang:'de',gt_temp_unit:'F'},
         getItem(k){return this.values[k] ?? null;},setItem(k,v){this.values[k]=v;}
       }});
       window.fetch=()=>{throw Error('Guide must never fetch controller data');};
@@ -32,7 +32,13 @@ def check(browser, screenshot_dir=None):
     assert page.locator('#guideDe .guide-section:visible').count() == 20
     assert page.locator('#guideEn .guide-section:visible').count() == 0
     assert page.locator('#guideDe table').count() >= 5
-    assert page.locator('#guideDe a[href^="https://"]').count() == 13
+    assert page.locator('#guideDe a[href^="https://"]').count() == 15
+    assert page.locator('#guideTempUnit').input_value() == 'F'
+    assert page.locator('#guideDe [data-temp-c="22:25"]').first.inner_text() == '71,6–77 °F'
+    assert page.locator('#guideDe [data-temp-kind="delta"]').inner_text() == '1,8–5,4 °F'
+    page.locator('#guideTempUnit').select_option('C')
+    assert page.locator('#guideDe [data-temp-c="22:25"]').first.inner_text() == '22–25 °C'
+    assert page.evaluate("localStorage.getItem('gt_temp_unit')") == 'C'
     for lang in ('de','en'):
         if (page.locator('html').get_attribute('lang') != lang):
             page.locator('#guideLangToggle').click()
@@ -40,6 +46,12 @@ def check(browser, screenshot_dir=None):
         assert page.locator('#guideNav a').count() == 20
         assert page.locator(f'#guide{lang.title()} .guide-section:visible').count() == 20
         assert page.locator('#guideNavTitle').inner_text() == ('Kapitel' if lang == 'de' else 'Chapters')
+        for unit in ('F','C'):
+            page.locator('#guideTempUnit').select_option(unit)
+            article = page.locator(f'#guide{lang.title()}')
+            assert article.locator('[data-temp-c="25"]').first.inner_text() == ('77 °F' if unit == 'F' else '25 °C')
+            assert article.locator('[data-temp-kind="delta"]').inner_text() == (('1,8–5,4 °F' if lang == 'de' else '1.8–5.4 °F') if unit == 'F' else '1–3 °C')
+            assert all(text.endswith('°'+unit) for text in article.locator('[data-temp-c]').all_text_contents())
         for theme in ('dark','light'):
             page.evaluate('(theme)=>document.documentElement.dataset.theme=theme', theme)
             for width,height in ((1440,900),(768,780),(390,844),(320,650)):

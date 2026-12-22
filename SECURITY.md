@@ -1,4 +1,6 @@
-# Security — v0.423
+# Security — v0.424
+
+The read-only Grow Guide uses static escaped HTML and local browser preferences. No API/controller writes or additional permissions. Regenerate the trusted CSP script manifest for the changed inline script.
 
 Irrigation notification retries are bounded and terminal states persisted. Existing authentication, HMAC, CSP and controller command permissions are unchanged. Delivery is not exactly-once if provider acceptance and database commit diverge.
 

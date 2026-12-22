@@ -1,4 +1,8 @@
-# Testing — v0.423
+# Testing — v0.424
+
+Local verification: 559 Python tests passed, 18 skipped, 4 FastAPI deprecation warnings. Grow Guide Chromium checks and CSP/release-notes checks passed. Docker build and live deployment not run.
+
+- Run `python scripts/build_grow_guide.py`, `python scripts/generate_csp_hashes.py --check`, `python -m pytest -q tests/test_grow_guide_content.py` and `python tests/check_grow_guide_browser.py` for bilingual stage tables, temperature conversion, shared preference, layout and search.
 
 ## v0.423
 
