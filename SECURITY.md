@@ -1,4 +1,8 @@
-# Security — v0.425
+# Security — v0.426
+
+The bounded polling workers preserve existing source validation, HMAC operations, database permissions and per-tent request ordering. The durable notification outbox retains row locks, retry bounds and expiry. Worker failure diagnostics expose only tent ID, stage, exception class and elapsed duration. No new endpoints, credentials, controller commands or permissions.
+
+## v0.425
 
 Shelly chart continuity is a presentation-only change. The raw history, exports, polling cadence, device commands and authorization remain unchanged. Missing readings are not filled with fabricated measurements; long gaps remain visible. Regenerate the trusted CSP script manifest.
 

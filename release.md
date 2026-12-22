@@ -1,9 +1,10 @@
-# GrowTent Backend v0.425
+# GrowTent Backend v0.426
 
-## Shelly power history continuity
+## Independent tent polling
 
-- Connect short, bounded gaps of up to two minutes with a solid line between real measurements for all five power charts.
-- Keep longer gaps and missing start/end readings visible; never infer zero or invent Watt readings.
-- Use actual timestamps on the power-chart time axis, including outages with no stored rows.
-- Preserve real zero, remove duplicate mirror-axis tooltips, and show unavailable latest measurements as unavailable.
-- No changes to Shelly polling, database contents, exports, controller commands, or permissions.
+- Run up to four independent tent polling jobs; a timed-out controller no longer holds up every other tent.
+- Keep one in-flight job per tent and the configured post-completion polling interval. No additional device requests are introduced; existing successful sampling may recover to the configured interval.
+- Move the durable irrigation notification outbox into a separate worker; process grouped alerts outside the polling coordinator, retaining per-tent deduplication.
+- Add stage-specific timeout diagnostics and slow-cycle durations without logging credentials or payloads.
+- Keep existing per-tent controller operations sequential, retain irrigation and VPD behavior, and preserve real missing historical data.
+- No database migration or firmware change. Controller or network outages can still cause real gaps.

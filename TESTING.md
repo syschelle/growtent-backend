@@ -1,4 +1,10 @@
-# Testing — v0.425
+# Testing — v0.426
+
+- Run `PYTHONPATH=api python -m pytest -q tests/test_poll_workers.py` for independent tent jobs, same-tent cooldown, bounded concurrency, fairness, pending-alert exclusion, failure isolation and production wiring. Four test functions passed directly locally (pytest unavailable).
+- Python compilation, CSP and release-note checks and all five existing Node suites passed locally. Full backend, PostgreSQL and browser suites remain required in CI.
+- Verify live controller durations and history gaps after deployment; per-tent operation order and the configured polling interval remain unchanged. The scheduler no longer accumulates delays from all tents.
+
+## v0.425
 
 - Run all five Node regression suites, especially `node tests/test_shelly_history_gaps.mjs`: bounded short gaps, real zero, long/no-row outages, missing edges, no fabricated values, actual timestamps, solid lines, large histories and chart configuration.
 - The existing Shelly browser regression now checks actual Chart.js line segments. Local Chromium could not start (browser executable missing); CI browser and full backend suites remain required.
