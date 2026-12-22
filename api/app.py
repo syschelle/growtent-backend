@@ -58,7 +58,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.425"
+APP_VERSION = "v0.426"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -3592,285 +3592,356 @@ def _send_growlight_power_drop_alert(tent_label: str, candidate: dict) -> bool:
     return _send_pushover("CanopyOps: Growlight-Leistungsabfall", message, priority=0)
 
 
-def poll_loop():
-    loops = 0
-    while True:
+def _poll_tent(tent):
+    """One tent's sequential work, isolated from other tents."""
+    started = time.monotonic()
+    soil_alerts_to_send: list[dict] = []
+    soil_alert_date = datetime.now().date()
+    soil_moisture_alert_enabled = bool(load_auth_config().get("soil_moisture_alert_enabled", True))
+    temperature_alerts_to_send: list[dict] = []
+    temperature_alert_config = _get_temperature_alert_config()
+    temperature_alert_enabled = bool(temperature_alert_config.get("enabled", False))
+    temperature_alert_threshold_c = float(temperature_alert_config.get("threshold_c", 30.0))
+    temperature_alert_display_unit = _normalize_temperature_unit(temperature_alert_config.get("display_unit", "C"))
+    flood_alerts_to_send: list[dict] = []
+    flood_battery_alerts_to_send: list[dict] = []
+    flood_alert_enabled = bool(_get_flood_alert_config().get("enabled", False))
+    with httpx.Client(timeout=5.0) as client:
         try:
-            tents = list_tent_sources()
-            if not tents:
-                time.sleep(POLL_INTERVAL_SECONDS)
-                continue
+            stage = "camera"
+            if tent.get("rtsp_url"):
+                register_rtsp_stream(tent["id"], tent["rtsp_url"])
 
+            stage = "esp-state"
+            r = client.get(validate_source_url(tent["source_url"], resolve=True))
+            r.raise_for_status()
+            payload = r.json()
+
+            # Keep main consumption history sourced from Shelly directly.
+            stage = "main-shelly"
+            _refresh_main_shelly_in_payload(payload, tent)
+            stage = "soil"
+            _refresh_soil_sensors_in_payload(payload, tent, client)
+
+            stage = "save-state"
+            save_state(tent["id"], payload)
+            stage = "post-processing"
             try:
-                from services.irrigation_store import IrrigationStore
-                IrrigationStore().deliver(_send_pushover)
+                from services.vpd_auto_store import reconcile as reconcile_vpd_auto
+                reconcile_vpd_auto(int(tent["id"]), payload)
             except Exception:
-                print("[irrigation] notification outbox delivery failed")
-            soil_alerts_to_send: list[dict] = []
-            soil_alert_date = datetime.now().date()
-            soil_moisture_alert_enabled = bool(load_auth_config().get("soil_moisture_alert_enabled", True))
-            temperature_alerts_to_send: list[dict] = []
-            temperature_alert_config = _get_temperature_alert_config()
-            temperature_alert_enabled = bool(temperature_alert_config.get("enabled", False))
-            temperature_alert_threshold_c = float(temperature_alert_config.get("threshold_c", 30.0))
-            temperature_alert_display_unit = _normalize_temperature_unit(temperature_alert_config.get("display_unit", "C"))
-            flood_alerts_to_send: list[dict] = []
-            flood_battery_alerts_to_send: list[dict] = []
-            flood_alert_enabled = bool(_get_flood_alert_config().get("enabled", False))
-            with httpx.Client(timeout=5.0) as client:
-                for tent in tents:
-                    try:
-                        if tent.get("rtsp_url"):
-                            register_rtsp_stream(tent["id"], tent["rtsp_url"])
+                # Automation errors must never interrupt sensor polling or alerts.
+                print(f"[vpd-auto] tent #{tent['id']} reconciliation unavailable")
+            try:
+                from services.irrigation_service import IrrigationService
+                IrrigationService().sync(tent["id"])
+            except Exception:
+                # No exception payloads: HTTP client objects may contain credentials.
+                print(f"[irrigation] tent #{tent['id']} synchronization failed")
 
-                        r = client.get(validate_source_url(tent["source_url"], resolve=True))
-                        r.raise_for_status()
-                        payload = r.json()
+            label = _tent_label_for_notify(tent, payload)
+            st = POLL_NOTIFY_STATE.get(tent["id"]) or {"online": None}
 
-                        # Keep main consumption history sourced from Shelly directly.
-                        _refresh_main_shelly_in_payload(payload, tent)
-                        _refresh_soil_sensors_in_payload(payload, tent, client)
+            # Optional Growlight power-drop warning. It uses the Watt value already
+            # present in /api/state, so it adds no extra Shelly/controller request.
+            if bool(tent.get("growlight_power_alert_enabled", False)):
+                threshold_w = _normalise_growlight_power_drop_w(tent.get("growlight_power_drop_w"), 20.0)
+                power_candidate, power_state = _growlight_power_drop_candidate(payload, threshold_w, st)
+                st.update(power_state)
+                if power_candidate and _send_growlight_power_drop_alert(label, power_candidate):
+                    st["growlight_power_alert_active"] = True
+                    st["growlight_power_reference_watt"] = float(power_candidate["before_w"])
+                    st["growlight_power_last_watt"] = float(power_candidate["after_w"])
+            else:
+                st.update({
+                    "growlight_power_last_on": False,
+                    "growlight_power_last_watt": None,
+                    "growlight_power_alert_active": False,
+                    "growlight_power_reference_watt": None,
+                })
+            POLL_NOTIFY_STATE[tent["id"]] = st
 
-                        save_state(tent["id"], payload)
-                        try:
-                            from services.vpd_auto_store import reconcile as reconcile_vpd_auto
-                            reconcile_vpd_auto(int(tent["id"]), payload)
-                        except Exception:
-                            # Automation errors must never interrupt sensor polling or alerts.
-                            print(f"[vpd-auto] tent #{tent['id']} reconciliation unavailable")
-                        try:
-                            from services.irrigation_service import IrrigationService
-                            IrrigationService().sync(tent["id"])
-                        except Exception:
-                            # No exception payloads: HTTP client objects may contain credentials.
-                            print(f"[irrigation] tent #{tent['id']} synchronization failed")
-
-                        label = _tent_label_for_notify(tent, payload)
-                        st = POLL_NOTIFY_STATE.get(tent["id"]) or {"online": None}
-
-                        # Optional Growlight power-drop warning. It uses the Watt value already
-                        # present in /api/state, so it adds no extra Shelly/controller request.
-                        if bool(tent.get("growlight_power_alert_enabled", False)):
-                            threshold_w = _normalise_growlight_power_drop_w(tent.get("growlight_power_drop_w"), 20.0)
-                            power_candidate, power_state = _growlight_power_drop_candidate(payload, threshold_w, st)
-                            st.update(power_state)
-                            if power_candidate and _send_growlight_power_drop_alert(label, power_candidate):
-                                st["growlight_power_alert_active"] = True
-                                st["growlight_power_reference_watt"] = float(power_candidate["before_w"])
-                                st["growlight_power_last_watt"] = float(power_candidate["after_w"])
-                        else:
-                            st.update({
-                                "growlight_power_last_on": False,
-                                "growlight_power_last_watt": None,
-                                "growlight_power_alert_active": False,
-                                "growlight_power_reference_watt": None,
-                            })
-                        POLL_NOTIFY_STATE[tent["id"]] = st
-
-                        # Low soil-moisture Pushover: one notification per sensor and calendar day.
-                        # Drying phase, disconnected/stale sensors and recovery messages are intentionally ignored.
-                        if soil_moisture_alert_enabled:
-                            low_soil = _low_soil_moisture_candidates(payload)
-                            if low_soil:
-                                last_notified = _soil_alert_last_notified_dates(int(tent["id"]))
-                                for item in _soil_alerts_not_notified_today(low_soil, last_notified, soil_alert_date):
-                                    soil_alerts_to_send.append({
-                                        **item,
-                                        "tent_id": int(tent["id"]),
-                                        "tent_label": label,
-                                    })
-
-                        # Global high-temperature Pushover. Each sensor alerts once per
-                        # continuous over-threshold episode and rearms at/below the threshold.
-                        if temperature_alert_enabled:
-                            temp_states = _temperature_alert_active_states(int(tent["id"]))
-                            temp_candidates, reset_keys = _temperature_alert_candidates(
-                                payload, temperature_alert_threshold_c, temp_states
-                            )
-                            if reset_keys:
-                                _set_temperature_alert_states(int(tent["id"]), reset_keys, False)
-                            for item in temp_candidates:
-                                temperature_alerts_to_send.append({
-                                    **item,
-                                    "tent_id": int(tent["id"]),
-                                    "tent_label": label,
-                                })
-
-                        # Shelly Flood Pushover: one notification per continuous alarm episode.
-                        if flood_alert_enabled:
-                            flood_was_active = _flood_alert_active_state(int(tent["id"]))
-                            flood_candidate, flood_reset = _flood_alert_candidate(payload, flood_was_active)
-                            if flood_reset:
-                                _set_flood_alert_state(int(tent["id"]), False)
-                            if flood_candidate:
-                                flood_alerts_to_send.append({
-                                    **flood_candidate,
-                                    "tent_id": int(tent["id"]),
-                                    "tent_label": label,
-                                })
-
-                            battery_last_sent = _flood_battery_last_sent(int(tent["id"]))
-                            battery_candidate = _flood_battery_alert_candidate(payload, battery_last_sent)
-                            if battery_candidate:
-                                flood_battery_alerts_to_send.append({
-                                    **battery_candidate,
-                                    "tent_id": int(tent["id"]),
-                                    "tent_label": label,
-                                })
-
-                        # status reset on successful fetch
-                        was_offline = (st.get("online") is False)
-                        was_offline_notified = bool(st.get("offline_notified"))
-                        offline_since_prev = st.get("offline_since")
-
-                        # send recovery notification once when an offline episode was notified
-                        if was_offline and was_offline_notified:
-                            mins_txt = ""
-                            try:
-                                if offline_since_prev:
-                                    since_dt = datetime.fromisoformat(str(offline_since_prev).replace('Z', '+00:00'))
-                                    offline_mins = max(0, int((datetime.now(timezone.utc) - since_dt).total_seconds() // 60))
-                                    mins_txt = f" (offline for ~{offline_mins} min)"
-                            except Exception:
-                                mins_txt = ""
-                            _send_pushover(
-                                "CanopyOps: tent online",
-                                f"{label} is reachable again{mins_txt} ({tent['source_url']}).",
-                                priority=0,
-                            )
-
-                        st["online"] = True
-                        st["offline_since"] = None
-                        st["offline_notified"] = False
-                        st["last_ok"] = datetime.now(timezone.utc).isoformat()
-
-                        if not _heap_alert_enabled(tent):
-                            st["heap_warn_count"] = 0
-                            st["heap_ok_count"] = 0
-                            st["heap_warn_active"] = False
-                            st.pop("heap_warn_sent_at", None)
-                            st.pop("heap_recover_sent_at", None)
-                        else:
-                            heap_problem, heap_reason, heap_metrics = _heap_warning_reason(payload)
-                            heap_count = int(st.get("heap_warn_count") or 0)
-                            heap_ok_count = int(st.get("heap_ok_count") or 0)
-                            if heap_problem:
-                                heap_count += 1
-                                heap_ok_count = 0
-                                st["heap_warn_count"] = heap_count
-                                st["heap_ok_count"] = heap_ok_count
-                                now = datetime.now(timezone.utc)
-                                if _heap_warning_ready_to_send(st, heap_count, now):
-                                    free_b = heap_metrics.get("free")
-                                    min_b = heap_metrics.get("min")
-                                    largest_b = heap_metrics.get("largest")
-                                    ratio = heap_metrics.get("ratio")
-                                    _send_pushover(
-                                        "CanopyOps: heap warning",
-                                        (
-                                            f"{label} heap looks problematic: {heap_reason}. "
-                                            f"free={int(free_b) if free_b is not None else '-'} B, "
-                                            f"min={int(min_b) if min_b is not None else '-'} B, "
-                                            f"largest={int(largest_b) if largest_b is not None else '-'} B, "
-                                            f"largest/free={(f'{ratio:.2f}' if ratio is not None else '-')}."
-                                        ),
-                                        priority=0,
-                                    )
-                                    st["heap_warn_sent_at"] = now.isoformat()
-                                    st["heap_warn_active"] = True
-                            else:
-                                st["heap_warn_count"] = 0
-                                heap_ok_count += 1
-                                st["heap_ok_count"] = heap_ok_count
-                                if bool(st.get("heap_warn_active")) and heap_ok_count >= max(1, HEAP_RECOVER_CONSECUTIVE_SAMPLES):
-                                    now = datetime.now(timezone.utc)
-                                    allow_recover = True
-                                    last_recover = st.get("heap_recover_sent_at")
-                                    if last_recover:
-                                        try:
-                                            prev = datetime.fromisoformat(str(last_recover).replace('Z', '+00:00'))
-                                            allow_recover = (now - prev).total_seconds() >= max(0, HEAP_RECOVER_COOLDOWN_SECONDS)
-                                        except Exception:
-                                            allow_recover = True
-                                    if allow_recover:
-                                        _send_pushover(
-                                            "CanopyOps: heap recovered",
-                                            f"{label} heap metrics are stable again.",
-                                            priority=0,
-                                        )
-                                        st["heap_recover_sent_at"] = now.isoformat()
-                                    st["heap_warn_active"] = False
-
-                        POLL_NOTIFY_STATE[tent["id"]] = st
-
-                        try:
-                            _try_run_irrigation_schedule(tent, payload)
-                        except Exception as sched_err:
-                            print(f"[scheduler] tent #{tent['id']} schedule failed: {sched_err}")
-
-                    except Exception as tent_err:
-                        print(f"[poller] tent #{tent['id']} ({tent['source_url']}) failed: {tent_err}")
-                        now = datetime.now(timezone.utc)
-                        st = POLL_NOTIFY_STATE.get(tent["id"]) or {"online": None}
-                        # Break the Growlight comparison chain across failed polls/offline time.
-                        # A reconnect must establish a fresh ON/Watt baseline first.
-                        st.update({
-                            "growlight_power_last_on": False,
-                            "growlight_power_last_watt": None,
-                            "growlight_power_alert_active": False,
-                            "growlight_power_reference_watt": None,
+            # Low soil-moisture Pushover: one notification per sensor and calendar day.
+            # Drying phase, disconnected/stale sensors and recovery messages are intentionally ignored.
+            if soil_moisture_alert_enabled:
+                low_soil = _low_soil_moisture_candidates(payload)
+                if low_soil:
+                    last_notified = _soil_alert_last_notified_dates(int(tent["id"]))
+                    for item in _soil_alerts_not_notified_today(low_soil, last_notified, soil_alert_date):
+                        soil_alerts_to_send.append({
+                            **item,
+                            "tent_id": int(tent["id"]),
+                            "tent_label": label,
                         })
 
-                        # mark first offline timestamp
-                        if st.get("online") is not False or not st.get("offline_since"):
-                            st["offline_since"] = now.isoformat()
-                            st["offline_notified"] = False
+            # Global high-temperature Pushover. Each sensor alerts once per
+            # continuous over-threshold episode and rearms at/below the threshold.
+            if temperature_alert_enabled:
+                temp_states = _temperature_alert_active_states(int(tent["id"]))
+                temp_candidates, reset_keys = _temperature_alert_candidates(
+                    payload, temperature_alert_threshold_c, temp_states
+                )
+                if reset_keys:
+                    _set_temperature_alert_states(int(tent["id"]), reset_keys, False)
+                for item in temp_candidates:
+                    temperature_alerts_to_send.append({
+                        **item,
+                        "tent_id": int(tent["id"]),
+                        "tent_label": label,
+                    })
 
-                        # send offline notification only once per offline episode,
-                        # and only after configured delay
-                        offline_since = st.get("offline_since")
-                        delay_elapsed = False
-                        try:
-                            if offline_since:
-                                since_dt = datetime.fromisoformat(str(offline_since).replace('Z', '+00:00'))
-                                delay_elapsed = (now - since_dt).total_seconds() >= max(0, OFFLINE_NOTIFY_DELAY_SECONDS)
-                        except Exception:
-                            delay_elapsed = False
+            # Shelly Flood Pushover: one notification per continuous alarm episode.
+            if flood_alert_enabled:
+                flood_was_active = _flood_alert_active_state(int(tent["id"]))
+                flood_candidate, flood_reset = _flood_alert_candidate(payload, flood_was_active)
+                if flood_reset:
+                    _set_flood_alert_state(int(tent["id"]), False)
+                if flood_candidate:
+                    flood_alerts_to_send.append({
+                        **flood_candidate,
+                        "tent_id": int(tent["id"]),
+                        "tent_label": label,
+                    })
 
-                        if delay_elapsed and not bool(st.get("offline_notified")):
-                            mins = max(0, int(OFFLINE_NOTIFY_DELAY_SECONDS // 60))
-                            label = _tent_label_for_notify(tent)
+                battery_last_sent = _flood_battery_last_sent(int(tent["id"]))
+                battery_candidate = _flood_battery_alert_candidate(payload, battery_last_sent)
+                if battery_candidate:
+                    flood_battery_alerts_to_send.append({
+                        **battery_candidate,
+                        "tent_id": int(tent["id"]),
+                        "tent_label": label,
+                    })
+
+            # status reset on successful fetch
+            was_offline = (st.get("online") is False)
+            was_offline_notified = bool(st.get("offline_notified"))
+            offline_since_prev = st.get("offline_since")
+
+            # send recovery notification once when an offline episode was notified
+            if was_offline and was_offline_notified:
+                mins_txt = ""
+                try:
+                    if offline_since_prev:
+                        since_dt = datetime.fromisoformat(str(offline_since_prev).replace('Z', '+00:00'))
+                        offline_mins = max(0, int((datetime.now(timezone.utc) - since_dt).total_seconds() // 60))
+                        mins_txt = f" (offline for ~{offline_mins} min)"
+                except Exception:
+                    mins_txt = ""
+                _send_pushover(
+                    "CanopyOps: tent online",
+                    f"{label} is reachable again{mins_txt} ({tent['source_url']}).",
+                    priority=0,
+                )
+
+            st["online"] = True
+            st["offline_since"] = None
+            st["offline_notified"] = False
+            st["last_ok"] = datetime.now(timezone.utc).isoformat()
+
+            if not _heap_alert_enabled(tent):
+                st["heap_warn_count"] = 0
+                st["heap_ok_count"] = 0
+                st["heap_warn_active"] = False
+                st.pop("heap_warn_sent_at", None)
+                st.pop("heap_recover_sent_at", None)
+            else:
+                heap_problem, heap_reason, heap_metrics = _heap_warning_reason(payload)
+                heap_count = int(st.get("heap_warn_count") or 0)
+                heap_ok_count = int(st.get("heap_ok_count") or 0)
+                if heap_problem:
+                    heap_count += 1
+                    heap_ok_count = 0
+                    st["heap_warn_count"] = heap_count
+                    st["heap_ok_count"] = heap_ok_count
+                    now = datetime.now(timezone.utc)
+                    if _heap_warning_ready_to_send(st, heap_count, now):
+                        free_b = heap_metrics.get("free")
+                        min_b = heap_metrics.get("min")
+                        largest_b = heap_metrics.get("largest")
+                        ratio = heap_metrics.get("ratio")
+                        _send_pushover(
+                            "CanopyOps: heap warning",
+                            (
+                                f"{label} heap looks problematic: {heap_reason}. "
+                                f"free={int(free_b) if free_b is not None else '-'} B, "
+                                f"min={int(min_b) if min_b is not None else '-'} B, "
+                                f"largest={int(largest_b) if largest_b is not None else '-'} B, "
+                                f"largest/free={(f'{ratio:.2f}' if ratio is not None else '-')}."
+                            ),
+                            priority=0,
+                        )
+                        st["heap_warn_sent_at"] = now.isoformat()
+                        st["heap_warn_active"] = True
+                else:
+                    st["heap_warn_count"] = 0
+                    heap_ok_count += 1
+                    st["heap_ok_count"] = heap_ok_count
+                    if bool(st.get("heap_warn_active")) and heap_ok_count >= max(1, HEAP_RECOVER_CONSECUTIVE_SAMPLES):
+                        now = datetime.now(timezone.utc)
+                        allow_recover = True
+                        last_recover = st.get("heap_recover_sent_at")
+                        if last_recover:
+                            try:
+                                prev = datetime.fromisoformat(str(last_recover).replace('Z', '+00:00'))
+                                allow_recover = (now - prev).total_seconds() >= max(0, HEAP_RECOVER_COOLDOWN_SECONDS)
+                            except Exception:
+                                allow_recover = True
+                        if allow_recover:
                             _send_pushover(
-                                "CanopyOps: tent offline",
-                                f"{label} is unreachable for ~{mins} min ({tent['source_url']}). Last error: {tent_err}",
+                                "CanopyOps: heap recovered",
+                                f"{label} heap metrics are stable again.",
                                 priority=0,
                             )
-                            st["offline_notified"] = True
+                            st["heap_recover_sent_at"] = now.isoformat()
+                        st["heap_warn_active"] = False
 
-                        st["online"] = False
-                        st["last_error"] = str(tent_err)
-                        st["last_err_at"] = now.isoformat()
-                        POLL_NOTIFY_STATE[tent["id"]] = st
+            POLL_NOTIFY_STATE[tent["id"]] = st
 
-            # Combine all newly-low sensors from this poll cycle into one message.
-            # Sensors are marked only after Pushover accepted the notification.
-            if soil_alerts_to_send:
-                _send_grouped_soil_moisture_alerts(soil_alerts_to_send, soil_alert_date)
-            if temperature_alerts_to_send:
-                _send_grouped_temperature_alerts(temperature_alerts_to_send, temperature_alert_threshold_c, temperature_alert_display_unit)
-            if flood_alerts_to_send:
-                _send_grouped_flood_alerts(flood_alerts_to_send)
-            if flood_battery_alerts_to_send:
-                _send_grouped_flood_battery_alerts(flood_battery_alerts_to_send)
+            try:
+                _try_run_irrigation_schedule(tent, payload)
+            except Exception as sched_err:
+                print(f"[scheduler] tent #{tent['id']} schedule failed: {sched_err}")
 
-            loops += 1
-            # Run retention cleanup regularly (roughly every 10 minutes at 10s poll interval).
-            if loops % 60 == 0:
-                cleanup_old_data()
-        except Exception as e:
-            print(f"[poller] error: {e}")
+        except Exception as tent_err:
+            print(f"[poller] tent #{tent['id']} stage={stage} failed: {type(tent_err).__name__} elapsed={time.monotonic()-started:.1f}s")
+            now = datetime.now(timezone.utc)
+            st = POLL_NOTIFY_STATE.get(tent["id"]) or {"online": None}
+            # Break the Growlight comparison chain across failed polls/offline time.
+            # A reconnect must establish a fresh ON/Watt baseline first.
+            st.update({
+                "growlight_power_last_on": False,
+                "growlight_power_last_watt": None,
+                "growlight_power_alert_active": False,
+                "growlight_power_reference_watt": None,
+            })
 
-        time.sleep(POLL_INTERVAL_SECONDS)
+            # mark first offline timestamp
+            if st.get("online") is not False or not st.get("offline_since"):
+                st["offline_since"] = now.isoformat()
+                st["offline_notified"] = False
+
+            # send offline notification only once per offline episode,
+            # and only after configured delay
+            offline_since = st.get("offline_since")
+            delay_elapsed = False
+            try:
+                if offline_since:
+                    since_dt = datetime.fromisoformat(str(offline_since).replace('Z', '+00:00'))
+                    delay_elapsed = (now - since_dt).total_seconds() >= max(0, OFFLINE_NOTIFY_DELAY_SECONDS)
+            except Exception:
+                delay_elapsed = False
+
+            if delay_elapsed and not bool(st.get("offline_notified")):
+                mins = max(0, int(OFFLINE_NOTIFY_DELAY_SECONDS // 60))
+                label = _tent_label_for_notify(tent)
+                _send_pushover(
+                    "CanopyOps: tent offline",
+                    f"{label} is unreachable for ~{mins} min ({tent['source_url']}). Last error: {tent_err}",
+                    priority=0,
+                )
+                st["offline_notified"] = True
+
+            st["online"] = False
+            st["last_error"] = str(tent_err)
+            st["last_err_at"] = now.isoformat()
+            POLL_NOTIFY_STATE[tent["id"]] = st
+    elapsed = time.monotonic() - started
+    if elapsed > max(10, POLL_INTERVAL_SECONDS * 2):
+        print(f"[poller] tent #{tent['id']} slow cycle elapsed={elapsed:.1f}s")
+    return {
+        "soil": soil_alerts_to_send,
+        "soil_date": soil_alert_date,
+        "temperature": temperature_alerts_to_send,
+        "threshold": temperature_alert_threshold_c,
+        "unit": temperature_alert_display_unit,
+        "flood": flood_alerts_to_send,
+        "battery": flood_battery_alerts_to_send,
+    }
+
+
+def _deliver_poll_alerts(results):
+    # Combine completed jobs; retain the original date/configuration for each
+    # candidate and mark notifications only through the existing send helpers.
+    soil_by_date = {}
+    temperatures_by_config = {}
+    flood, battery = [], []
+    for result in results:
+        soil_by_date.setdefault(result["soil_date"], []).extend(result["soil"])
+        temperatures_by_config.setdefault((result["threshold"], result["unit"]), []).extend(result["temperature"])
+        flood.extend(result["flood"])
+        battery.extend(result["battery"])
+    for day, alerts in soil_by_date.items():
+        if alerts:
+            _send_grouped_soil_moisture_alerts(alerts, day)
+    for (threshold, unit), alerts in temperatures_by_config.items():
+        if alerts:
+            _send_grouped_temperature_alerts(alerts, threshold, unit)
+    if flood:
+        _send_grouped_flood_alerts(flood)
+    if battery:
+        _send_grouped_flood_battery_alerts(battery)
+
+
+def _irrigation_notification_loop():
+    # Durable outbox retries must never delay acquisition from any ESP.
+    while True:
+        try:
+            from services.irrigation_store import IrrigationStore
+            IrrigationStore().deliver(_send_pushover)
+        except Exception:
+            print("[irrigation] notification outbox delivery failed")
+        time.sleep(max(1, POLL_INTERVAL_SECONDS))
+
+
+def poll_loop():
+    from concurrent.futures import ThreadPoolExecutor
+    from services.poll_workers import PollWorkers
+    workers = PollWorkers(POLL_INTERVAL_SECONDS)
+    alert_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="poll-alerts")
+    pending_alerts = {}
+    active_alerts = None
+    active_ids = set()
+    tents = []
+    next_refresh = 0.0
+    next_cleanup = time.monotonic() + 60 * max(1, POLL_INTERVAL_SECONDS)
+    try:
+        while True:
+            try:
+                now = time.monotonic()
+                if now >= next_refresh:
+                    next_refresh = now + max(1, POLL_INTERVAL_SECONDS)
+                    tents = []
+                    tents = list_tent_sources()
+                for key, result, error in workers.collect():
+                    if error:
+                        print(f"[poller] tent #{key} worker failed: {error}")
+                    elif result and any(result[name] for name in ("soil", "temperature", "flood", "battery")):
+                        pending_alerts[key] = result
+                if active_alerts is not None and active_alerts.done():
+                    try:
+                        active_alerts.result()
+                    except Exception as exc:
+                        print(f"[poller] grouped alert delivery failed: {type(exc).__name__}")
+                    active_alerts = None
+                    active_ids.clear()
+                if active_alerts is None and pending_alerts:
+                    active_ids = set(pending_alerts)
+                    active_alerts = alert_executor.submit(_deliver_poll_alerts, list(pending_alerts.values()))
+                    pending_alerts.clear()
+                # Preserve alert deduplication: only tents with an outstanding
+                # candidate wait for its result; other tents continue polling.
+                workers.dispatch(tents, _poll_tent, blocked=active_ids | set(pending_alerts))
+                if now >= next_cleanup:
+                    next_cleanup = now + 60 * max(1, POLL_INTERVAL_SECONDS)
+                    cleanup_old_data()
+            except Exception as exc:
+                print(f"[poller] coordinator failed: {type(exc).__name__}")
+            # Only the scheduler wakes each second. Per-tent acquisition still
+            # waits the configured POLL_INTERVAL_SECONDS after completion.
+            time.sleep(1)
+    finally:
+        workers.close()
+        alert_executor.shutdown(wait=True, cancel_futures=True)
 
 
 @app.on_event("startup")
@@ -3880,8 +3951,9 @@ def startup_event():
     require_key()
     init_db()
     _ensure_strains_db()
-    t = threading.Thread(target=poll_loop, daemon=True)
+    t = threading.Thread(target=poll_loop, daemon=True, name="poll-coordinator")
     t.start()
+    threading.Thread(target=_irrigation_notification_loop, daemon=True, name="irrigation-outbox").start()
 
 
 @app.get("/health")
