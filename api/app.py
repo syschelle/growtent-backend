@@ -58,7 +58,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.424"
+APP_VERSION = "v0.425"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -14532,17 +14532,56 @@ def dashboard_page(request: Request):
             return value===null?null:Number(value.toFixed(1));
           }
 
-          function buildSingleChart(canvasId, labels, datasetLabel, values, color, unitLabel, lineTension = 0.25){
+          // Display only measured values. Join a short, bounded run of nulls
+          // with a solid line; never extrapolate or bridge a longer outage.
+          function shellyChartSeries(timestamps, values){
+            const maxGapMs = 120000;
+            const series = [];
+            let previous = null;
+            let pending = [];
+            for (let i=0; i<timestamps.length; i++){
+              const x = Date.parse(timestamps[i]);
+              if (!Number.isFinite(x)) continue;
+              const y = finiteNumber(values[i]);
+              if (y===null){
+                pending.push({x,y:null});
+                continue;
+              }
+              const shortGap = previous!==null && x-previous.x>=0 && x-previous.x<=maxGapMs;
+              const bridge = shortGap && pending.length>0;
+              if (!bridge){
+                if (pending.length) for (const point of pending) series.push(point);
+                else if (previous!==null && x-previous.x>maxGapMs){
+                  // The entire controller poll may have been absent from history.
+                  series.push({x:previous.x+(x-previous.x)/2,y:null});
+                }
+              }
+              pending = [];
+              previous = {x,y,bridge};
+              series.push(previous);
+            }
+            for (const point of pending) series.push(point);
+            return series;
+          }
+
+          function buildSingleChart(canvasId, labels, datasetLabel, values, color, unitLabel, lineTension = 0.25, timestamps = null){
             const ctx = document.getElementById(canvasId);
             if (!ctx || typeof Chart === 'undefined') return null;
 
+            const powerHistory = Array.isArray(timestamps);
+            const series = powerHistory ? shellyChartSeries(timestamps, values) : values;
+            const fullDate = powerHistory && series.length > 1 && series[series.length-1].x - series[0].x > 86400000;
+            const timeLabel = value => new Date(value).toLocaleString([], fullDate
+              ? { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }
+              : { hour:'2-digit', minute:'2-digit' });
+            const bridged = powerHistory && series.some(p => p.bridge);
             return new Chart(ctx, {
               type: 'line',
               data: {
-                labels,
+                labels: powerHistory ? undefined : labels,
                 datasets: [
-                  { label: datasetLabel, data: values, borderColor: color, tension: lineTension, pointRadius: 0, pointHoverRadius: 5, pointHitRadius: 18, yAxisID: 'y' },
-                  { label: '', data: values, borderColor: 'rgba(0,0,0,0)', backgroundColor: 'rgba(0,0,0,0)', tension: lineTension, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, yAxisID: 'yR' }
+                  { label: datasetLabel, data: series, spanGaps:false, borderColor: color, requireLatestValue:powerHistory, tension: lineTension, pointRadius: powerHistory ? ctx => { const i=ctx.dataIndex; return series[i]?.y!==null && (i===0 || series[i-1]?.y===null) && (i===series.length-1 || series[i+1]?.y===null) ? 2 : 0; } : 0, pointHoverRadius: 5, pointHitRadius: 18, yAxisID: 'y' },
+                  { label: '', data: series, spanGaps:false, borderColor: 'rgba(0,0,0,0)', backgroundColor: 'rgba(0,0,0,0)', tension: lineTension, pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, yAxisID: 'yR' }
                 ]
               },
               options: {
@@ -14550,7 +14589,7 @@ def dashboard_page(request: Request):
                 maintainAspectRatio: false,
                 interaction: { mode: 'nearest', intersect: false },
                 scales: {
-                  x: { ticks: { color:'#94a3b8' }, grid:{ color:'rgba(148,163,184,.15)' } },
+                  x: { ...(powerHistory ? {type:'linear'} : {}), ticks: { color:'#94a3b8', ...(powerHistory ? {callback:timeLabel} : {}) }, grid:{ color:'rgba(148,163,184,.15)' } },
                   y: {
                     position: 'left',
                     ticks:{ color: color },
@@ -14566,7 +14605,14 @@ def dashboard_page(request: Request):
                     afterFit: (scale) => { scale.width = 56; }
                   }
                 },
-                plugins: { legend: { labels: legendLabelsWithCurrent() } }
+                plugins: {
+                  legend: { labels: legendLabelsWithCurrent() },
+                  ...(powerHistory ? {
+                    subtitle: {display:bridged, text:currentLang === 'de' ? 'Kurze Messlücken bis 2 min verbunden' : 'Short measurement gaps up to 2 min connected', color:chartLegendColor()},
+                    tooltip: {filter:item => item.datasetIndex === 0 && finiteNumber(item.raw?.y)!==null,
+                      callbacks:{title:items => items.length ? timeLabel(items[0].raw.x) : ''}}
+                  } : {})
+                }
               }
             });
           }
@@ -14727,10 +14773,11 @@ def dashboard_page(request: Request):
                 return base.map((it) => {
                   const ds = chart?.data?.datasets?.[it.datasetIndex];
                   if (!ds || !Array.isArray(ds.data) || !it.text) return it;
+                  const sampleValue = value => finiteNumber(value && typeof value==='object' ? value.y : value);
                   let last = null;
-                  if(ds.requireLatestValue)last=finiteNumber(ds.data[ds.data.length-1]);
+                  if(ds.requireLatestValue)last=sampleValue(ds.data[ds.data.length-1]);
                   else for (let i = ds.data.length - 1; i >= 0; i--) {
-                    const n = finiteNumber(ds.data[i]);
+                    const n = sampleValue(ds.data[i]);
                     if (Number.isFinite(n)) { last = n; break; }
                   }
                   if(ds.requireLatestValue && last===null)it.text=`${it.text}: -`;
@@ -14847,7 +14894,7 @@ def dashboard_page(request: Request):
             };
           }
 
-          function buildCharts(labels, temp, hum, vpd, extTemp, mainW, lightW, humidifierW, heatmatW, exhaustW, alphaTemp, alphaHum, tempRawSeries, humRawSeries, heapFreeSeries, heapMinSeries, heapLargestSeries, heapSizeSeries, soilSeries = []){
+          function buildCharts(labels, temp, hum, vpd, extTemp, mainW, lightW, humidifierW, heatmatW, exhaustW, alphaTemp, alphaHum, tempRawSeries, humRawSeries, heapFreeSeries, heapMinSeries, heapLargestSeries, heapSizeSeries, soilSeries = [], historyTimestamps = null){
             if (typeof Chart === 'undefined') {
               txt('status', currentLang === 'de' ? 'Charts konnten nicht geladen werden (Chart.js fehlt).' : 'Charts could not be loaded (Chart.js missing).');
               return;
@@ -15029,14 +15076,14 @@ def dashboard_page(request: Request):
               });
             }
             extTempChart = buildSingleChart('extTempChart', labels, `${extTempLabelBase()} ${tempUnitLabel}`, extTemp, '#10b981', tempUnitLabel);
-            mainWChart = buildSingleChart('mainWChart', labels, `${tr('totalConsumption')} W`, mainW, '#ef4444', 'W', 0);
-            lightWChart = buildSingleChart('lightWChart', labels, `${tr('lightConsumption')} W`, lightW, '#eab308', 'W', 0);
-            humidifierWChart = buildSingleChart('humidifierWChart', labels, `${tr('humidifierConsumption')} W`, humidifierW, '#3b82f6', 'W', 0);
+            mainWChart = buildSingleChart('mainWChart', labels, `${tr('totalConsumption')} W`, mainW, '#ef4444', 'W', 0, historyTimestamps);
+            lightWChart = buildSingleChart('lightWChart', labels, `${tr('lightConsumption')} W`, lightW, '#eab308', 'W', 0, historyTimestamps);
+            humidifierWChart = buildSingleChart('humidifierWChart', labels, `${tr('humidifierConsumption')} W`, humidifierW, '#3b82f6', 'W', 0, historyTimestamps);
             heatmatWChart = isHeatmatHistoryVisible()
-              ? buildSingleChart('heatmatWChart', labels, `${tr('heatmatConsumption')} W`, heatmatW, '#f97316', 'W', 0)
+              ? buildSingleChart('heatmatWChart', labels, `${tr('heatmatConsumption')} W`, heatmatW, '#f97316', 'W', 0, historyTimestamps)
               : null;
             exhaustWChart = isExhaustHistoryVisible()
-              ? buildSingleChart('exhaustWChart', labels, `${tr('exhaustConsumption')} W`, exhaustW, '#14b8a6', 'W', 0)
+              ? buildSingleChart('exhaustWChart', labels, `${tr('exhaustConsumption')} W`, exhaustW, '#14b8a6', 'W', 0, historyTimestamps)
               : null;
 
             const heapCtx = document.getElementById('heapChart');
@@ -15625,7 +15672,7 @@ def dashboard_page(request: Request):
               const n = Number(p.sysHeapSize);
               return Number.isFinite(n) ? Math.round(n) : null;
             });
-            buildCharts(labels, temp, hum, vpd, extTemp, mainW, lightW, humidifierW, heatmatW, exhaustW, alphaTemp, alphaHum, tempRawSeries, humRawSeries, heapFreeSeries, heapMinSeries, heapLargestSeries, heapSizeSeries, soilSeries);
+            buildCharts(labels, temp, hum, vpd, extTemp, mainW, lightW, humidifierW, heatmatW, exhaustW, alphaTemp, alphaHum, tempRawSeries, humRawSeries, heapFreeSeries, heapMinSeries, heapLargestSeries, heapSizeSeries, soilSeries, points.map(p => p.t));
           }
 
           async function loadTentNav(){

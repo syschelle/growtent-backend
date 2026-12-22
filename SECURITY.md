@@ -1,4 +1,8 @@
-# Security — v0.424
+# Security — v0.425
+
+Shelly chart continuity is a presentation-only change. The raw history, exports, polling cadence, device commands and authorization remain unchanged. Missing readings are not filled with fabricated measurements; long gaps remain visible. Regenerate the trusted CSP script manifest.
+
+## v0.424
 
 The read-only Grow Guide uses static escaped HTML and local browser preferences. No API/controller writes or additional permissions. Regenerate the trusted CSP script manifest for the changed inline script.
 
