@@ -133,3 +133,134 @@ def merge_power_history(legacy, rows, cutoffs):
             item["mainWh"] = finite_number(state.get("Wh"))
         result.setdefault(field, []).append(item)
     return result
+
+# Configuration is deliberately retained separately from the prunable history.
+MAIN_IP = "settings.shelly.main.ip"
+MAIN_GEN = "settings.shelly.main.gen"
+MAIN_METER = "cur.shelly.main.meteringOnly"
+
+
+def main_config_from_payload(payload):
+    """None means no configuration report; {} is an explicit removal/invalid target."""
+    if MAIN_IP not in payload:
+        return None
+    try:
+        base, gen = device_target(payload, "main")
+        validate_source_url(base, resolve=False)
+        if not 1 <= gen <= 10:
+            return {}
+    except (ValueError, TypeError, OverflowError):
+        return {}
+    config = {"ip": base, "gen": gen}
+    if isinstance(payload.get(MAIN_METER), bool):
+        config["meteringOnly"] = payload[MAIN_METER]
+    return config
+
+
+def merge_main_config(payload, config):
+    """Overlay only main-device configuration, never stale measured values."""
+    result = dict(payload or {})
+    if config is None:
+        return result
+    for key in (MAIN_IP, MAIN_GEN, MAIN_METER):
+        result.pop(key, None)
+    if config:
+        result[MAIN_IP] = config["ip"]
+        result[MAIN_GEN] = config["gen"]
+        if "meteringOnly" in config:
+            result[MAIN_METER] = config["meteringOnly"]
+    return result
+
+
+def create_main_config_table(cur):
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS shelly_main_config (
+            tent_id INTEGER PRIMARY KEY REFERENCES tents(id) ON DELETE CASCADE,
+            source_url TEXT NOT NULL,
+            config JSONB NOT NULL,
+            observed_at TIMESTAMPTZ NOT NULL
+        )
+    """)
+    # Backfill once per tent from the newest explicit controller report,
+    # including a blank IP (do not resurrect a removed device).
+    cur.execute("""
+        SELECT t.id, s.payload, s.captured_at
+        FROM tents t
+        LEFT JOIN shelly_main_config c ON c.tent_id=t.id
+        CROSS JOIN LATERAL (
+            SELECT payload, captured_at FROM tent_state
+            WHERE tent_id=t.id AND payload ? 'settings.shelly.main.ip'
+            ORDER BY captured_at DESC LIMIT 1
+        ) s
+        WHERE c.tent_id IS NULL
+    """)
+    for tent_id, payload, ts in cur.fetchall():
+        remember_main_config(cur, tent_id, payload, ts, seed=True)
+    # A v0.428 installation may have pruned the last ESP row but still
+    # retain a direct main-meter observation. Seed only missing rows;
+    # explicitly empty/removed configs from the first pass remain empty.
+    cur.execute("""
+        SELECT t.id, s.state, s.captured_at
+        FROM tents t
+        LEFT JOIN shelly_main_config c ON c.tent_id=t.id
+        CROSS JOIN LATERAL (
+            SELECT state, captured_at FROM shelly_history
+            WHERE tent_id=t.id AND device='main' AND state IS NOT NULL
+            ORDER BY captured_at DESC LIMIT 1
+        ) s
+        WHERE c.tent_id IS NULL
+    """)
+    for tent_id, state, ts in cur.fetchall():
+        payload = {MAIN_IP: state.get("ip"), MAIN_GEN: state.get("gen"),
+                   MAIN_METER: state.get("meteringOnly")}
+        remember_main_config(cur, tent_id, payload, ts, seed=True)
+
+
+def main_config_for_source(payload, config, stored_source, current_source):
+    if config is not None:
+        return config if stored_source == current_source else {}
+    return main_config_from_payload(payload or {})
+
+
+def remember_main_config(cur, tent_id, payload, ts, *, seed=False, source_url=None):
+    import json
+    config = main_config_from_payload(payload)
+    if config is None:
+        return
+    conflict = "DO NOTHING" if seed else """
+        DO UPDATE SET
+          source_url=EXCLUDED.source_url,
+          config=CASE
+            WHEN shelly_main_config.source_url=EXCLUDED.source_url
+              AND shelly_main_config.config->>'ip'=EXCLUDED.config->>'ip'
+              AND shelly_main_config.config->>'gen'=EXCLUDED.config->>'gen'
+            THEN shelly_main_config.config || EXCLUDED.config
+            ELSE EXCLUDED.config END,
+          observed_at=EXCLUDED.observed_at
+        WHERE shelly_main_config.observed_at <= EXCLUDED.observed_at
+          AND (shelly_main_config.source_url IS DISTINCT FROM EXCLUDED.source_url
+            OR shelly_main_config.config->>'ip' IS DISTINCT FROM EXCLUDED.config->>'ip'
+            OR shelly_main_config.config->>'gen' IS DISTINCT FROM EXCLUDED.config->>'gen'
+            OR (EXCLUDED.config ? 'meteringOnly'
+                AND shelly_main_config.config->'meteringOnly' IS DISTINCT FROM EXCLUDED.config->'meteringOnly'))
+    """
+    cur.execute("""
+        INSERT INTO shelly_main_config(tent_id, source_url, config, observed_at)
+        SELECT id, source_url, %s::jsonb, %s FROM tents
+        WHERE id=%s AND (%s::text IS NULL OR source_url=%s)
+        ON CONFLICT (tent_id) """ + conflict, (json.dumps(config), ts, tent_id, source_url, source_url))
+
+
+def remember_main_metering_type(cur, tent_id, state):
+    if not isinstance(state, dict) or not isinstance(state.get("meteringOnly"), bool):
+        return
+    import json
+    cur.execute("""
+        UPDATE shelly_main_config c
+        SET config=c.config || %s::jsonb
+        FROM tents t
+        WHERE c.tent_id=%s AND t.id=c.tent_id AND t.source_url=c.source_url
+          AND c.config->>'ip'=%s AND c.config->>'gen'=%s
+          AND c.config->'meteringOnly' IS DISTINCT FROM %s::jsonb
+    """, (json.dumps({"meteringOnly": state["meteringOnly"]}), tent_id,
+          state.get("ip"), str(state.get("gen")), json.dumps(state["meteringOnly"])))

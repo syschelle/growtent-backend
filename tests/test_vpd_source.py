@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
+from services import shelly_history
 from services.vpd_channels import finite_number, esp_control_vpd, esp_raw_vpd, normalise_vpd_channels
 
 
@@ -49,7 +50,7 @@ class Database:
     def fetchall(self):return self.rows
     def fetchone(self):
         ts,p=self.rows[-1]
-        return (None,{},ts,p)
+        return (None,{},ts,p,None,None,"http://192.168.1.1")
 
 
 def functions(db):
@@ -57,7 +58,7 @@ def functions(db):
     tree=ast.parse((Path(__file__).parents[1]/"api/app.py").read_text())
     nodes=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in wanted]
     for n in nodes:n.decorator_list=[]
-    ns={"_power_history":lambda *args:{}, "get_conn":db.connection,"datetime":datetime,"timezone":timezone,"timedelta":timedelta,"json":json,"math":math,"Request":Request,
+    ns={"shelly_history":shelly_history,"_power_history":lambda *args:{}, "get_conn":db.connection,"datetime":datetime,"timezone":timezone,"timedelta":timedelta,"json":json,"math":math,"Request":Request,
         "HTTPException":HTTPException,"Response":Response,"RETENTION_DAYS":30,"TEMP_MIN_C":-20,"TEMP_MAX_C":80,"VPD_MIN_KPA":0,"VPD_MAX_KPA":6,
         "_finite_sensor_number":finite_number,"_esp_control_vpd":esp_control_vpd,"_esp_raw_vpd":esp_raw_vpd,"_normalise_vpd_channels":normalise_vpd_channels,
         "SENSOR_INIT":{},"_get_last_payload":lambda _: {"sensors.smoothed.vpdKpa":9,"sensors.raw.vpdKpa":8,"sensors.smoothed.temperatureC":21.9,"sensors.smoothed.humidityPct":55.4},
