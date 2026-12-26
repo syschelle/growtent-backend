@@ -59,7 +59,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.428"
+APP_VERSION = "v0.429"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -1679,6 +1679,7 @@ def init_db():
                 """
             )
             shelly_history.create_tables(cur)
+            shelly_history.create_main_config_table(cur)
             cur.execute(
                 """
                 CREATE TABLE IF NOT EXISTS soil_moisture_alert_state (
@@ -2383,7 +2384,7 @@ def _refresh_soil_sensors_in_payload(payload: dict, tent: dict, client: httpx.Cl
     payload["soil.poll.lastErrors"] = cache.get("last_errors") or {}
 
 
-def save_state(tent_id: int, payload: dict):
+def save_state(tent_id: int, payload: dict, source_url=None):
     captured_at = datetime.now(timezone.utc)
 
     # VPD is owned by the ESP regulation channel. Preserve the existing
@@ -2451,6 +2452,8 @@ def save_state(tent_id: int, payload: dict):
                 "INSERT INTO tent_state(tent_id, captured_at, payload) VALUES (%s, %s, %s::jsonb)",
                 (tent_id, captured_at, json.dumps(payload)),
             )
+            if "settings.shelly.main.ip" in payload:
+                shelly_history.remember_main_config(cur, tent_id, payload, captured_at, source_url=source_url)
 
 
 def cleanup_old_data():
@@ -2546,6 +2549,8 @@ def _store_shelly_sample(tent_id, key, ts, state):
                 INSERT INTO shelly_history(tent_id, device, captured_at, state)
                 VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING
             """, (tent_id, key, ts, json.dumps(state) if state is not None else None))
+            if key == "main":
+                shelly_history.remember_main_metering_type(cur, tent_id, state)
 
 
 def _poll_shelly_history(tent):
@@ -2796,7 +2801,7 @@ def _get_shelly_schedule_for_key(tent_id: int, key: str = "light", force_refresh
                 r = client.get(validate_source_url(tent["source_url"], resolve=True))
                 r.raise_for_status()
                 fresh = r.json() or {}
-                save_state(tent_id, fresh)
+                save_state(tent_id, fresh, source_url=tent["source_url"])
                 latest = fresh
                 ip = str((fresh or {}).get(f"settings.shelly.{key}.ip") or "").strip()
                 gen = int((fresh or {}).get(f"settings.shelly.{key}.gen") or gen or 2)
@@ -3664,7 +3669,7 @@ def _poll_tent(tent):
             _refresh_soil_sensors_in_payload(payload, tent, client)
 
             stage = "save-state"
-            save_state(tent["id"], payload)
+            save_state(tent["id"], payload, source_url=tent["source_url"])
             stage = "post-processing"
             try:
                 from services.vpd_auto_store import reconcile as reconcile_vpd_auto
@@ -5728,7 +5733,8 @@ def latest_state(tent_id: int, request: Request):
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT t.rtsp_url, t.pot_strains_json, s.captured_at, s.payload
+                SELECT t.rtsp_url, t.pot_strains_json, s.captured_at, s.payload,
+                       c.config, c.source_url, t.source_url
                 FROM tents t
                 LEFT JOIN LATERAL (
                   SELECT captured_at, payload
@@ -5737,6 +5743,7 @@ def latest_state(tent_id: int, request: Request):
                   ORDER BY captured_at DESC
                   LIMIT 1
                 ) s ON true
+                LEFT JOIN shelly_main_config c ON c.tent_id=t.id
                 WHERE t.id=%s
                 """,
                 (tent_id,),
@@ -5749,6 +5756,7 @@ def latest_state(tent_id: int, request: Request):
             pot_strains = _normalise_pot_strains(row[1])
             captured = row[2]
             payload = row[3]
+            main_config = shelly_history.main_config_for_source(payload, row[4], row[5], row[6])
 
             # Never infer an external camera URL from the untrusted Host header.
             # An explicit external URL is optional and is admin-only; it must be
@@ -5773,6 +5781,7 @@ def latest_state(tent_id: int, request: Request):
                 "pot_strains": pot_strains,
                 "captured_at": captured.isoformat() if captured else None,
                 "latest": _normalise_vpd_channels(payload),
+                "main_config": main_config or None,
             }
 
 
@@ -6408,18 +6417,23 @@ def derive_controller_base_url(source_url: str) -> str:
 def get_latest_payload_for_tent(tent_id: int):
     with get_conn() as conn:
         with conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT payload
-                FROM tent_state
-                WHERE tent_id=%s
-                ORDER BY captured_at DESC
-                LIMIT 1
-                """,
-                (tent_id,),
-            )
+            cur.execute("""
+                SELECT s.payload, c.config, c.source_url, t.source_url
+                FROM tents t
+                LEFT JOIN LATERAL (
+                    SELECT payload FROM tent_state WHERE tent_id=t.id
+                    ORDER BY captured_at DESC LIMIT 1
+                ) s ON true
+                LEFT JOIN shelly_main_config c ON c.tent_id=t.id
+                WHERE t.id=%s
+            """, (tent_id,))
             row = cur.fetchone()
-            return row[0] if row else {}
+            if not row:
+                return {}
+            # Never reuse a previous controller's persisted switch after the
+            # tent source has been explicitly changed.
+            config = shelly_history.main_config_for_source(row[0], row[1], row[2], row[3])
+            return shelly_history.merge_main_config(row[0], config)
 
 
 def _get_shelly_direct_state_for_key(payload: dict, tent: dict | None, key: str) -> dict | None:
@@ -6483,7 +6497,7 @@ def _extract_main_shelly_conn(tent_id: int):
                 r = client.get(validate_source_url(tent["source_url"], resolve=True))
                 r.raise_for_status()
                 fresh = r.json() or {}
-                save_state(tent_id, fresh)
+                save_state(tent_id, fresh, source_url=tent["source_url"])
                 latest = fresh
                 ip = str(fresh.get("settings.shelly.main.ip") or "").strip()
                 gen = int(fresh.get("settings.shelly.main.gen") or gen or 2)
@@ -6493,7 +6507,11 @@ def _extract_main_shelly_conn(tent_id: int):
     if not ip:
         raise HTTPException(status_code=400, detail="main shelly ip missing in controller state")
 
-    base = ip if ip.startswith("http://") or ip.startswith("https://") else f"http://{ip}"
+    try:
+        base, gen = shelly_history.device_target(latest, "main")
+        validate_source_url(base, resolve=True)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid main Shelly target") from None
     user = (tent.get("shelly_main_user") or "").strip()
     pw = _stored_shelly_main_password(tent)
     auth = (user, pw) if user else None
@@ -6517,12 +6535,14 @@ def get_main_shelly_direct_state(tent_id: int):
                     if reading is None:
                         raise ValueError("No valid Shelly Switch/PM1 sample")
                     is_on, watt, wh = reading["isOn"], reading["Watt"], reading["Wh"]
+                    metering_only = reading["meteringOnly"]
                 else:
                     r = client.get(f"{base}/status", auth=a)
                     r.raise_for_status()
                     j = r.json() or {}
                     relays = j.get("relays") or [{}]
                     meters = j.get("meters") or [{}]
+                    metering_only = False
                     is_on = bool((relays[0] or {}).get("ison"))
                     watt = (meters[0] or {}).get("power")
                     wh = (meters[0] or {}).get("total")
@@ -6542,6 +6562,7 @@ def get_main_shelly_direct_state(tent_id: int):
     return {
         "tent_id": tent_id,
         "isOn": is_on,
+        "meteringOnly": metering_only,
         "Watt": watt,
         "Wh": wh_num,
         "kWh": kwh,
@@ -6591,10 +6612,12 @@ def _toggle_shelly_direct_for_key(tent_id: int, key: str):
 
 def toggle_main_shelly_direct(tent_id: int):
     base, gen, auth, _latest = _extract_main_shelly_conn(tent_id)
+    if _latest.get("cur.shelly.main.meteringOnly") is True:
+        raise HTTPException(status_code=400, detail="Main Shelly is metering-only")
     user = auth[0] if auth else ""
     pw = auth[1] if auth else ""
     auth_candidates = _shelly_auth_candidates(user, pw)
-    with httpx.Client(timeout=5.0) as client:
+    with httpx.Client(timeout=5.0, follow_redirects=False) as client:
         last_err = None
         for a in auth_candidates:
             try:
@@ -6605,7 +6628,9 @@ def toggle_main_shelly_direct(tent_id: int):
                     r = client.get(f"{base}/relay/0", params={"turn": "toggle"}, auth=a)
                     r.raise_for_status()
                 break
-            except Exception as e:
+            except httpx.HTTPStatusError as e:
+                if e.response.status_code not in (401, 403):
+                    raise
                 last_err = e
                 continue
         else:
@@ -6636,7 +6661,7 @@ def proxy_post_to_tent_action(tent_id: int, path: str):
                 try:
                     fresh = client.get(validate_source_url(safe_source_url, resolve=True))
                     fresh.raise_for_status()
-                    save_state(tent_id, fresh.json())
+                    save_state(tent_id, fresh.json(), source_url=tent["source_url"])
                 except Exception:
                     print(f"[action-sync] tent #{tent_id} state refresh failed")
             return {"ok": resp.is_success, "tent_id": tent_id,
@@ -6686,7 +6711,8 @@ def shelly_direct_all_state(tent_id: int):
     latest = get_latest_payload_for_tent(tent_id) or {}
     states = _latest_shelly_cache(tent_id, latest)
     checked_at = max((st["checked_at"] for st in states.values()), default=None)
-    return {"ok": True, "checked_at": checked_at, "states": states}
+    return {"ok": True, "checked_at": checked_at, "states": states,
+            "main_config": shelly_history.main_config_from_payload(latest) or None}
 
 
 @app.post("/tents/{tent_id}/actions/shelly/{device}/toggle")
@@ -13199,6 +13225,20 @@ def dashboard_page(request: Request):
             if(finiteNumber(state.Wh)!==null)data[`cur.shelly.${key}.Wh`]=state.Wh;
           }
 
+          function applyMainShellyConfig(data,config,state){
+            if (!config || !config.ip) {
+              delete data['settings.shelly.main.ip'];
+              return;
+            }
+            data['settings.shelly.main.ip'] = config.ip;
+            data['settings.shelly.main.gen'] = config.gen;
+            data['cur.shelly.main.meteringOnly'] = config.meteringOnly === true;
+            data['cur.shelly.main.isOn'] = null;
+            data['cur.shelly.main.Watt'] = null;
+            data['cur.shelly.main.Wh'] = null;
+            if (state) applyDirectShellyReading(data,'main',state);
+          }
+
           function normalizeShellyDeviceFromPayload(d, key){
             const ip = d[`settings.shelly.${key}.ip`];
             if (!ip || String(ip).trim() === '') return null;
@@ -14555,11 +14595,12 @@ def dashboard_page(request: Request):
             }
 
             const cards = devices.map(dev => {
-              const state = dev.isOn ? tr('on') : tr('off');
+              const unknownMain = dev.key === 'main' && typeof dev.isOn !== 'boolean';
+              const state = unknownMain ? tr('offline') : (dev.isOn ? tr('on') : tr('off'));
               const watt = finiteNumber(dev.watt) !== null ? Number(dev.watt).toFixed(1) + ' W' : '-';
               const kwh = finiteNumber(dev.wh) !== null ? (Number(dev.wh) / 1000).toFixed(3) + ' kWh' : '-';
               const eur = finiteNumber(dev.cost) !== null ? Number(dev.cost).toFixed(2) + ' €' : '-';
-              const cardStateClass = dev.isOn ? 'shelly-card-on' : 'shelly-card-off';
+              const cardStateClass = unknownMain ? '' : (dev.isOn ? 'shelly-card-on' : 'shelly-card-off');
 
               const canToggle = ['main', 'light', 'humidifier', 'heater', 'fan', 'exhaust'].includes(dev.key) && !dev.meteringOnly;
               const url = shellyUrl(dev.ip);
@@ -14589,7 +14630,7 @@ def dashboard_page(request: Request):
                     <div class="label">${shellyIcon(dev.key)} ${escHtml(shellyName(dev.key))}</div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
                       <span class="small">${escHtml(tr('lastChange'))} ${escHtml(formatShellyChangeTime(changeTs))}</span>
-                      <span class="status-badge ${dev.isOn ? 'status-on' : 'status-off'}">${escHtml(state)}</span>
+                      <span class="status-badge ${unknownMain ? '' : (dev.isOn ? 'status-on' : 'status-off')}">${escHtml(state)}</span>
                     </div>
                   </div>
                   <div class="value" style="font-size:1.1rem; display:flex; align-items:baseline; justify-content:space-between; gap:8px;"><span>${watt}</span>${scheduleRight}</div>
@@ -15260,6 +15301,9 @@ def dashboard_page(request: Request):
               const dj = await dr.json().catch(() => ({}));
               if (dr.ok && dj?.ok && dj?.states) {
                 gotDirectShelly = true;
+                if (Object.prototype.hasOwnProperty.call(dj,'main_config')) {
+                  applyMainShellyConfig(d,dj.main_config,dj.states.main);
+                }
                 const directCheckedAt = dj?.checked_at;
                 Object.entries(dj.states).forEach(([k, st]) => {
                   applyDirectShellyReading(d,k,st);
@@ -15280,7 +15324,13 @@ def dashboard_page(request: Request):
               shellyDirectFallbackUsed = true;
               // Keep existing values from /latest once.
             }
+            if (!gotDirectShelly && Object.prototype.hasOwnProperty.call(j,'main_config')) {
+              applyMainShellyConfig(d,j.main_config,null);
+            }
 
+            // The main switch must stay usable even if ESP-dependent requests hang.
+            renderShellyDevices(d);
+            applyGuestModeUi();
             heatmatHistoryConfigured = isHeatmatDefined(d);
             setHeatmatHistoryVisible(heatmatHistoryConfigured);
             exhaustHistoryConfigured = isExhaustDefined(d);
@@ -15569,6 +15619,7 @@ def dashboard_page(request: Request):
               txt('irNextRun', `${tr('irNextRun')}: -`);
             }
             renderShellyDevices(d);
+            applyGuestModeUi();
           }
 
           async function loadHistory(){ 

@@ -1,4 +1,11 @@
-# Testing — v0.428
+# Testing — v0.429
+
+- `PYTHONPATH=api python tests/test_shelly_history.py`: seven local tests cover independent polling, persisted configuration, source mismatch, explicit removal, unsafe targets and direct switching with no ESP history. PostgreSQL migration, retention independence and cascade integration run in CI with `IRRIGATION_TEST_DATABASE_URL`.
+- `node tests/test_shelly_pm1_ui.mjs`: OFF/0 W, unavailable main target, retained toggle after history expiry, PM1 read-only, explicit removal and early dashboard rendering.
+- All existing Node suites, PM1 reader tests, compilation, CSP and release-note checks passed locally. Full pytest, PostgreSQL and Chromium tests remain required.
+- Production: turn off a tent at its main switch, reload the dashboard, switch it back on without the ESP, and verify the same after a backend restart. Test a genuine disconnected Shelly separately.
+
+## v0.428
 
 - Run `PYTHONPATH=api python tests/test_shelly_history.py`: independent acquisition, failure/zero handling, alias deduplication, safe LAN origins, cache expiry, separate timestamps, legacy cutover and production wiring. Five tests pass locally; an isolated PostgreSQL integration test requires `IRRIGATION_TEST_DATABASE_URL` (CI).
 - Run `PYTHONPATH=api python tests/test_shelly_pm1.py` and all five Node suites, including the actual bundled Chart.js line geometry, whole-Watt power history, unchanged live card precision and climate/VPD checks.

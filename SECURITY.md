@@ -1,4 +1,8 @@
-# Security — v0.428
+# Security — v0.429
+
+The main Shelly configuration is stored separately from prunable readings, scoped to the tent and its controller source. Explicit removal and controller-source changes invalidate the old target. Configuration stores only the validated device origin, generation and metering-only capability; no credentials are copied. The direct main-switch path revalidates the private LAN origin at use, disallows redirects and does not retry ambiguous toggle failures. Known metering-only devices remain read-only. Existing administrator authorization is unchanged. The cache-only dashboard requests introduce no additional regular device reads. Regenerated trusted CSP hashes.
+
+## v0.428
 
 The existing authenticated dashboard direct-all endpoint now reads a bounded-age database cache, rather than issuing outbound requests per client. Background workers issue read-only status requests to validated private-LAN device origins from the latest stored controller configuration; userinfo, paths, query strings, unsafe hosts and redirects are rejected. Authentication fallbacks are limited to authentication failures, and logs contain only tent IDs and exception classes. As with other device sources, restrict container egress to the trusted LAN; DNS validation alone does not eliminate DNS rebinding risk. No new permissions or control writes are introduced. New history rows are tent-scoped, contain only normalized readings/device metadata (no credentials), follow existing retention, and cascade on tent deletion. Raw measurement precision is preserved. Regenerated trusted CSP script hashes.
 

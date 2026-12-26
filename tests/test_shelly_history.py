@@ -112,6 +112,54 @@ class ShellyHistoryTests(unittest.TestCase):
         self.assertEqual(sh.INTERVAL_SECONDS, 30)
 
 
+    def test_persistent_main_configuration_does_not_depend_on_sensor_history(self):
+        target = sh.main_config_from_payload(configuration())
+        self.assertEqual(target, {"ip": "http://192.168.1.1", "gen": 2})
+        self.assertIsNone(sh.main_config_from_payload({}))
+        self.assertEqual(sh.main_config_from_payload({sh.MAIN_IP: ""}), {})
+        self.assertEqual(sh.main_config_from_payload({sh.MAIN_IP: "127.0.0.1"}), {})
+        self.assertEqual(sh.merge_main_config(None, target), {
+            sh.MAIN_IP: "http://192.168.1.1", sh.MAIN_GEN: 2})
+        self.assertEqual(sh.main_config_for_source(configuration(), target, "old", "new"), {})
+        self.assertEqual(sh.main_config_for_source(configuration(), {}, "same", "same"), {})
+        self.assertNotIn(sh.MAIN_IP, sh.merge_main_config(configuration(), {}))
+
+    def test_main_toggle_uses_saved_target_without_esp(self):
+        from fastapi import HTTPException
+        from types import SimpleNamespace
+        target = sh.main_config_from_payload(configuration())
+        payload = sh.merge_main_config(None, target)
+        calls = []
+        class Client:
+            def __init__(self, **kwargs):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def get(self, *args, **kwargs):
+                raise AssertionError("unexpected ESP request")
+            def post(self, url, **kwargs):
+                calls.append(url)
+                return SimpleNamespace(raise_for_status=lambda: None)
+        ns = extract("_extract_main_shelly_conn", "toggle_main_shelly_direct",
+                     HTTPException=HTTPException,
+                     get_tent_by_id=lambda _: {"id": 3, "source_url": "http://192.168.1.10/api/state"},
+                     get_latest_payload_for_tent=lambda _: payload,
+                     validate_source_url=lambda *args, **kwargs: None,
+                     _stored_shelly_main_password=lambda _: "",
+                     _shelly_auth_candidates=lambda *args: [None],
+                     httpx=SimpleNamespace(Client=Client),
+                     get_main_shelly_direct_state=lambda _: {"isOn": True},
+                     _remember_shelly_action_reading=lambda *args: None)
+        self.assertTrue(ns["toggle_main_shelly_direct"](3)["isOn"])
+        self.assertEqual(calls, ["http://192.168.1.1/rpc/Switch.Toggle"])
+        payload[sh.MAIN_METER] = True
+        with self.assertRaises(HTTPException):
+            ns["toggle_main_shelly_direct"](3)
+        self.assertEqual(len(calls), 1)
+
+
 @unittest.skipUnless(os.getenv("IRRIGATION_TEST_DATABASE_URL"), "requires isolated PostgreSQL")
 class PostgreSQLHistoryTests(unittest.TestCase):
     def test_migration_persistence_cache_and_cascade(self):
@@ -124,13 +172,36 @@ class PostgreSQLHistoryTests(unittest.TestCase):
                 with conn.cursor() as cur:
                     cur.execute("CREATE SCHEMA " + schema)
                     cur.execute("SET search_path TO " + schema)
-                    cur.execute("CREATE TABLE tents(id INTEGER PRIMARY KEY)")
-                    cur.execute("INSERT INTO tents VALUES (3), (4)")
+                    cur.execute("CREATE TABLE tents(id INTEGER PRIMARY KEY, source_url TEXT NOT NULL DEFAULT 'http://192.168.1.10')")
+                    cur.execute("INSERT INTO tents(id) VALUES (3), (4)")
+                    cur.execute("CREATE TABLE tent_state(tent_id INTEGER REFERENCES tents(id) ON DELETE CASCADE, captured_at TIMESTAMPTZ, payload JSONB)")
                     sh.create_tables(cur)
                     sh.create_tables(cur)
+                    cur.execute("INSERT INTO tent_state VALUES (3, %s, %s::jsonb)", (NOW, json.dumps(configuration())))
+                    cur.execute("INSERT INTO shelly_history VALUES (4, 'main', %s, %s::jsonb)",
+                                (NOW, json.dumps({"ip":"http://192.168.1.2","gen":2,"meteringOnly":False})))
+                    sh.create_main_config_table(cur)
+                    sh.create_main_config_table(cur)
+                    cur.execute("DELETE FROM tent_state")
+                    cur.execute("DELETE FROM shelly_history")
             ns = extract("_store_shelly_sample", "_latest_shelly_cache", "_power_history",
+                         "get_latest_payload_for_tent",
                          get_conn=lambda: conn)
             now = datetime.now(timezone.utc)
+            self.assertEqual(ns["get_latest_payload_for_tent"](3)[sh.MAIN_IP], "http://192.168.1.1")
+            self.assertEqual(ns["get_latest_payload_for_tent"](4)[sh.MAIN_IP], "http://192.168.1.2")
+            # Persist explicit removal and source changes without reviving old targets.
+            with conn:
+                with conn.cursor() as cur:
+                    sh.remember_main_config(cur, 4, configuration(), now)
+                    sh.remember_main_config(cur, 4, {sh.MAIN_IP: ""}, now + timedelta(seconds=1))
+            self.assertNotIn(sh.MAIN_IP, ns["get_latest_payload_for_tent"](4))
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE tents SET source_url='http://192.168.1.11' WHERE id=4")
+                    sh.remember_main_config(cur, 4, configuration(), now + timedelta(seconds=2),
+                                            source_url="http://192.168.1.10")
+            self.assertNotIn(sh.MAIN_IP, ns["get_latest_payload_for_tent"](4))
             state = sh.clean_state({"Watt": 44.37, "Wh": 99.1, "isOn": True}, "http://192.168.1.1", 2)
             ns["_store_shelly_sample"](3, "main", now - timedelta(seconds=2), state)
             ns["_store_shelly_sample"](4, "main", now, state)
@@ -144,6 +215,8 @@ class PostgreSQLHistoryTests(unittest.TestCase):
                     cur.execute("DELETE FROM tents WHERE id=3")
                     cur.execute("SELECT COUNT(*) FROM shelly_history")
                     self.assertEqual(cur.fetchone()[0], 1)
+                    cur.execute("SELECT COUNT(*) FROM shelly_main_config WHERE tent_id=3")
+                    self.assertEqual(cur.fetchone()[0], 0)
         finally:
             conn.rollback()
             with conn:

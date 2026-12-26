@@ -71,7 +71,7 @@ class FakeDB:
 
 def test_latest_hides_rtsp_credentials_and_blocks_host_header_link(monkeypatch):
     import app
-    db = FakeDB(('rtsp://sensitive:secret@192.168.178.77/live', '{}', datetime(2026, 11, 22, tzinfo=timezone.utc), {}))
+    db = FakeDB(('rtsp://sensitive:secret@192.168.178.77/live', '{}', datetime(2026, 11, 22, tzinfo=timezone.utc), {}, None, None, 'http://192.168.1.1'))
     monkeypatch.setattr(app, 'get_conn', db.connection)
     monkeypatch.setattr(app, 'get_session', lambda token: {'role': 'guest'} if token == 'guest' else {'role': 'admin'} if token == 'admin' else None)
     request = lambda session: SimpleNamespace(cookies={'caop_session': session}, headers={'host': 'evil.invalid:9999'})
