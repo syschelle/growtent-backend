@@ -98,7 +98,7 @@ class ShellyHistoryTests(unittest.TestCase):
                      get_tent_by_id=lambda _: {"id": 3},
                      _get_shelly_direct_state_for_key=read,
                      _store_shelly_sample=lambda *args: calls.append(args),
-                     _latest_shelly_cache=lambda *args: {"main": {"Watt": 1.2, "Wh": 2.3, "checked_at": NOW.isoformat()}})
+                     _latest_shelly_cache=lambda *args, **kwargs: {"main": {"Watt": 1.2, "Wh": 2.3, "checked_at": NOW.isoformat()}})
         ns["_poll_shelly_history"]({"id": 3})
         self.assertEqual(len(calls), 7)  # five physical devices, aliases persisted
         ns["_get_shelly_direct_state_for_key"] = lambda *args: self.fail("dashboard performed device I/O")
@@ -208,6 +208,14 @@ class PostgreSQLHistoryTests(unittest.TestCase):
             self.assertEqual(ns["_latest_shelly_cache"](3, configuration())["main"]["Watt"], 44.37)
             ns["_store_shelly_sample"](3, "main", now - timedelta(seconds=1), None)
             self.assertEqual(ns["_latest_shelly_cache"](3, configuration()), {})
+            # Dashboard grace alone retains the actual last successful value.
+            grace = ns["_latest_shelly_cache"](3, configuration(), dashboard_grace=True)
+            self.assertEqual(grace["main"]["Watt"], 44.37)
+            self.assertEqual(grace["main"]["checked_at"], (now - timedelta(seconds=2)).isoformat())
+            with conn:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE shelly_history SET captured_at=captured_at - INTERVAL '121 seconds' WHERE tent_id=3")
+            self.assertEqual(ns["_latest_shelly_cache"](3, configuration(), dashboard_grace=True), {})
             series = ns["_power_history"](3, 60, [])["mainW"]
             self.assertEqual([p["mainW"] for p in series], [44.37, None])
             with conn:

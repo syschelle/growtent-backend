@@ -59,7 +59,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.429"
+APP_VERSION = "v0.430"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -2515,7 +2515,7 @@ def register_rtsp_stream(tent_id: int, rtsp_url: str):
         print(f"[go2rtc] register failed for tent #{tent_id}")
 
 
-def _latest_shelly_cache(tent_id: int, payload: dict, device=None):
+def _latest_shelly_cache(tent_id: int, payload: dict, device=None, *, dashboard_grace=False):
     with get_conn() as conn:
         with conn.cursor() as cur:
             cur.execute("""
@@ -2523,8 +2523,9 @@ def _latest_shelly_cache(tent_id: int, payload: dict, device=None):
                 FROM shelly_history
                 WHERE tent_id=%s AND (%s::text IS NULL OR device=%s)
                   AND captured_at >= NOW() - INTERVAL '120 seconds'
+                  AND (NOT %s OR jsonb_typeof(state->'isOn') = 'boolean')
                 ORDER BY device, captured_at DESC
-            """, (tent_id, device, device))
+            """, (tent_id, device, device, dashboard_grace))
             rows = cur.fetchall()
     return shelly_history.fresh_states(rows, payload, datetime.now(timezone.utc))
 
@@ -6709,9 +6710,13 @@ def shelly_direct_all_state(tent_id: int):
         raise HTTPException(status_code=404, detail="tent not found")
 
     latest = get_latest_payload_for_tent(tent_id) or {}
-    states = _latest_shelly_cache(tent_id, latest)
+    # Dashboard only: a failed poll may retain the last successful status
+    # until its original timestamp expires. The strict cache used for raw
+    # measurement projections and the historian are unchanged.
+    states = _latest_shelly_cache(tent_id, latest, dashboard_grace=True)
     checked_at = max((st["checked_at"] for st in states.values()), default=None)
     return {"ok": True, "checked_at": checked_at, "states": states,
+            "server_time": datetime.now(timezone.utc).isoformat(),
             "main_config": shelly_history.main_config_from_payload(latest) or None}
 
 
@@ -11054,6 +11059,8 @@ def dashboard_page(request: Request):
           .status-off { background:#7f1d1d; color:#fecaca; }
           .shelly-card-on { border:1px solid #16a34a; background:rgba(22,163,74,.18); }
           .shelly-card-off { border:1px solid #dc2626; background:rgba(220,38,38,.14); }
+          .shelly-card-offline { border:1px solid #64748b; background:rgba(100,116,139,.14); }
+          .status-offline { background:#475569; color:#f1f5f9; }
           #shellyDevices { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap:12px; }
           #shellyDevices .card { min-width:0; display:flex; flex-direction:column; }
           #shellyDevices .small { word-break:break-word; }
@@ -13239,19 +13246,46 @@ def dashboard_page(request: Request):
             if (state) applyDirectShellyReading(data,'main',state);
           }
 
-          function normalizeShellyDeviceFromPayload(d, key){
+          function recentShellyStates(data, states, now=Date.now()){
+            const recent = {};
+            const origin = value => {
+              const raw = String(value || '').trim();
+              if (!raw) return '';
+              let base = raw.startsWith('http://') || raw.startsWith('https://') ? raw : `http://${raw}`;
+              while (base.endsWith('/')) base=base.slice(0,-1);
+              return base;
+            };
+            for (const [key, state] of Object.entries(states || {})) {
+              const age = now - Date.parse(state?.checked_at);
+              if (typeof state?.isOn !== 'boolean' || !Number.isFinite(age) || age < 0 || age > 120000) continue;
+              const ip = origin(data[`settings.shelly.${key}.ip`]);
+              if (!ip || ip !== origin(state.ip) || Number(data[`settings.shelly.${key}.gen`] || 2) !== Number(state.gen)) continue;
+              recent[key] = state;
+            }
+            return recent;
+          }
+
+          function normalizeShellyDeviceFromPayload(d, key, directStates){
             const ip = d[`settings.shelly.${key}.ip`];
             if (!ip || String(ip).trim() === '') return null;
 
+            // Direct observations remain usable for the two-minute grace
+            // window. After that, no old ESP wattage or relay state is used.
+            const reading = directStates && Object.prototype.hasOwnProperty.call(directStates,key)
+              ? directStates[key] : null;
+            const online = typeof reading?.isOn === 'boolean';
             return {
               key,
               ip: String(ip),
               gen: d[`settings.shelly.${key}.gen`] ?? '-',
               line: d[`settings.shelly.${key}.line`] ?? '',
-              isOn: d[`cur.shelly.${key}.isOn`],
-              meteringOnly: d[`cur.shelly.${key}.meteringOnly`] === true,
-              watt: d[`cur.shelly.${key}.Watt`],
-              wh: d[`cur.shelly.${key}.Wh`],
+              online,
+              isOn: online ? reading.isOn : null,
+              meteringOnly: online ? reading.meteringOnly === true : d[`cur.shelly.${key}.meteringOnly`] === true,
+              // Zero for an unavailable card is presentation only, never a
+              // measurement or a value written into the ESP/history payload.
+              watt: online ? finiteNumber(reading.Watt) : 0,
+              wh: online && finiteNumber(reading.Wh) !== null ? reading.Wh : d[`cur.shelly.${key}.Wh`],
               cost: d[`cur.shelly.${key}.Cost`]
             };
           }
@@ -14566,7 +14600,7 @@ def dashboard_page(request: Request):
             frame.removeAttribute('src');
           }
 
-          function renderShellyDevices(d){
+          function renderShellyDevices(d, directStates){
             const container = document.getElementById('shellyDevices');
             if (!container) return;
 
@@ -14586,7 +14620,7 @@ def dashboard_page(request: Request):
               .filter(Boolean);
             const candidates = Array.from(new Set([...base, ...dynamic]));
             const devices = candidates
-              .map(k => normalizeShellyDeviceFromPayload(d, k))
+              .map(k => normalizeShellyDeviceFromPayload(d, k, directStates))
               .filter(Boolean);
 
             if (!devices.length) {
@@ -14595,12 +14629,11 @@ def dashboard_page(request: Request):
             }
 
             const cards = devices.map(dev => {
-              const unknownMain = dev.key === 'main' && typeof dev.isOn !== 'boolean';
-              const state = unknownMain ? tr('offline') : (dev.isOn ? tr('on') : tr('off'));
+              const state = !dev.online ? tr('offline').toUpperCase() : (dev.isOn ? tr('on') : tr('off'));
               const watt = finiteNumber(dev.watt) !== null ? Number(dev.watt).toFixed(1) + ' W' : '-';
               const kwh = finiteNumber(dev.wh) !== null ? (Number(dev.wh) / 1000).toFixed(3) + ' kWh' : '-';
               const eur = finiteNumber(dev.cost) !== null ? Number(dev.cost).toFixed(2) + ' €' : '-';
-              const cardStateClass = unknownMain ? '' : (dev.isOn ? 'shelly-card-on' : 'shelly-card-off');
+              const cardStateClass = !dev.online ? 'shelly-card-offline' : (dev.isOn ? 'shelly-card-on' : 'shelly-card-off');
 
               const canToggle = ['main', 'light', 'humidifier', 'heater', 'fan', 'exhaust'].includes(dev.key) && !dev.meteringOnly;
               const url = shellyUrl(dev.ip);
@@ -14630,7 +14663,7 @@ def dashboard_page(request: Request):
                     <div class="label">${shellyIcon(dev.key)} ${escHtml(shellyName(dev.key))}</div>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
                       <span class="small">${escHtml(tr('lastChange'))} ${escHtml(formatShellyChangeTime(changeTs))}</span>
-                      <span class="status-badge ${unknownMain ? '' : (dev.isOn ? 'status-on' : 'status-off')}">${escHtml(state)}</span>
+                      <span class="status-badge ${!dev.online ? 'status-offline' : (dev.isOn ? 'status-on' : 'status-off')}">${escHtml(state)}</span>
                     </div>
                   </div>
                   <div class="value" style="font-size:1.1rem; display:flex; align-items:baseline; justify-content:space-between; gap:8px;"><span>${watt}</span>${scheduleRight}</div>
@@ -14681,7 +14714,8 @@ def dashboard_page(request: Request):
           let targetVpdChart = NaN;
           let lastGoodLatestPayload = null;
           let lastGoodCapturedAt = null;
-          let shellyDirectFallbackUsed = false;
+          let shellyCardsRequest = 0;
+          let lastShellyCardData = null;
           let heatmatHistoryConfigured = false;
           let exhaustHistoryConfigured = false;
 
@@ -15274,13 +15308,22 @@ def dashboard_page(request: Request):
 
           async function loadLatest(){
             const requestedTentId=currentTentId;
+            const shellyRequest = ++shellyCardsRequest;
+            const shouldRenderShelly = () => shellyRequest === shellyCardsRequest && requestedTentId === currentTentId;
             let j;
             try {
               const r = await fetch(`/tents/${requestedTentId}/latest`, { cache:'no-store' });
               if (!r.ok) throw new Error('latest unavailable');
               j = await r.json();
               window.GrowTentVpdTable?.update(requestedTentId,j.latest||{},j.captured_at);
-            } catch(error) {window.GrowTentVpdTable?.invalidate(requestedTentId);throw error;}
+            } catch(error) {
+              window.GrowTentVpdTable?.invalidate(requestedTentId);
+              if (shouldRenderShelly() && lastShellyCardData?.tentId === requestedTentId) {
+                renderShellyDevices(lastShellyCardData.data, recentShellyStates(lastShellyCardData.data,lastShellyCardData.states,Date.now()+lastShellyCardData.clockOffset));
+                applyGuestModeUi();
+              }
+              throw error;
+            }
             let d = j.latest || {};
             if (!shellyMainDirectTs && j?.captured_at) shellyMainDirectTs = j.captured_at;
 
@@ -15289,18 +15332,22 @@ def dashboard_page(request: Request):
               if (!j?.captured_at && lastGoodCapturedAt) j.captured_at = lastGoodCapturedAt;
             }
 
-            // Prefer direct Shelly device values for dashboard cards.
-            // One-time fallback: if direct call fails, keep current /latest values once
-            // so cards are not empty during temporary network hiccups.
+            // The direct cache is authoritative for live Shelly cards.
+            // Missing/failed reads must not reuse old ESP power or ON/OFF data.
+            let directShellyStates = {};
+            let clockOffset = lastShellyCardData?.tentId === requestedTentId ? lastShellyCardData.clockOffset : 0;
             let gotDirectShelly = false;
             try {
               const ctrl = new AbortController();
               const to = setTimeout(() => ctrl.abort(), 1200);
-              const dr = await fetch(`/tents/${currentTentId}/shelly/direct-all`, { cache:'no-store', signal: ctrl.signal });
+              const dr = await fetch(`/tents/${requestedTentId}/shelly/direct-all`, { cache:'no-store', signal: ctrl.signal });
               clearTimeout(to);
               const dj = await dr.json().catch(() => ({}));
               if (dr.ok && dj?.ok && dj?.states) {
                 gotDirectShelly = true;
+                directShellyStates = dj.states;
+                const serverTime = Date.parse(dj.server_time);
+                if (Number.isFinite(serverTime)) clockOffset = serverTime - Date.now();
                 if (Object.prototype.hasOwnProperty.call(dj,'main_config')) {
                   applyMainShellyConfig(d,dj.main_config,dj.states.main);
                 }
@@ -15320,17 +15367,21 @@ def dashboard_page(request: Request):
               }
             } catch {}
 
-            if (!gotDirectShelly && !shellyDirectFallbackUsed) {
-              shellyDirectFallbackUsed = true;
-              // Keep existing values from /latest once.
-            }
-            if (!gotDirectShelly && Object.prototype.hasOwnProperty.call(j,'main_config')) {
-              applyMainShellyConfig(d,j.main_config,null);
+            if (!gotDirectShelly) {
+              if (Object.prototype.hasOwnProperty.call(j,'main_config')) {
+                applyMainShellyConfig(d,j.main_config,null);
+              }
+              if (lastShellyCardData?.tentId === requestedTentId) {
+                directShellyStates = recentShellyStates(d,lastShellyCardData.states,Date.now()+clockOffset);
+              }
             }
 
             // The main switch must stay usable even if ESP-dependent requests hang.
-            renderShellyDevices(d);
-            applyGuestModeUi();
+            if (shouldRenderShelly()) {
+              lastShellyCardData = {tentId:requestedTentId,data:{...d},states:directShellyStates,clockOffset};
+              renderShellyDevices(d, directShellyStates);
+              applyGuestModeUi();
+            }
             heatmatHistoryConfigured = isHeatmatDefined(d);
             setHeatmatHistoryVisible(heatmatHistoryConfigured);
             exhaustHistoryConfigured = isExhaustDefined(d);
@@ -15618,8 +15669,10 @@ def dashboard_page(request: Request):
             } else {
               txt('irNextRun', `${tr('irNextRun')}: -`);
             }
-            renderShellyDevices(d);
-            applyGuestModeUi();
+            if (shouldRenderShelly()) {
+              renderShellyDevices(d, recentShellyStates(d,directShellyStates,Date.now()+clockOffset));
+              applyGuestModeUi();
+            }
           }
 
           async function loadHistory(){ 
