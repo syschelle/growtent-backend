@@ -1,4 +1,8 @@
-# Security — v0.429
+# Security — v0.430
+
+Live card availability is derived from the existing authenticated direct cache, not stale ESP ON/OFF fields. A dashboard-only two-minute grace period preserves only timestamped successful direct observations; the previous reading expires from its original timestamp, including during a dashboard request failure. An unavailable device displays a presentation-only zero Watt value; strict measurement caching, stored readings, cumulative energy, alerts, charts and controller actions are unaltered. Existing administrator authorization, metering-only protection, device identity checks and direct read cadence remain unchanged. No new endpoints or network requests. Regenerated trusted CSP hashes.
+
+## v0.429
 
 The main Shelly configuration is stored separately from prunable readings, scoped to the tent and its controller source. Explicit removal and controller-source changes invalidate the old target. Configuration stores only the validated device origin, generation and metering-only capability; no credentials are copied. The direct main-switch path revalidates the private LAN origin at use, disallows redirects and does not retry ambiguous toggle failures. Known metering-only devices remain read-only. Existing administrator authorization is unchanged. The cache-only dashboard requests introduce no additional regular device reads. Regenerated trusted CSP hashes.
 

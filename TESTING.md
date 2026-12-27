@@ -1,4 +1,12 @@
-# Testing — v0.429
+# Testing — v0.430
+
+- Run `node tests/test_shelly_pm1_ui.mjs`: powered-off tent with stale heatmat/exhaust ON readings, grey OFFLINE cards displaying zero Watts after the two-minute grace period, transient failure tolerance, real ON/OFF/zero, missing Watt on a reachable device, independent recovery, unchanged cumulative energy, main switch availability and metering-only protection. The raw payload is unchanged by offline presentation.
+- Run `PYTHONPATH=api python tests/test_shelly_history.py`: the PostgreSQL integration test verifies that the dashboard grace uses the original last successful timestamp, that older values expire, and that strict cache failures and history nulls remain unchanged.
+- Run the existing Shelly layout browser fixture and `tests/test_shelly_layout_browser.cjs` to verify actual offline card and badge CSS, desktop/mobile layout and Chart.js geometry.
+- All five Node suites, seven Shelly history tests, three PM1 reader tests, Python compilation, CSP and release-note checks passed locally. Browser fixture generated successfully, but Chromium could not start because its executable is missing. Full pytest, PostgreSQL and Chromium tests remain required in CI.
+- Production: switch a tent off, verify a single failed poll preserves the last direct state, then after two minutes without a new observation verify unreachable devices are grey at 0 W, connected OFF devices stay red, and the main switch remains usable. Switch the tent on and confirm live cards recover from fresh direct readings.
+
+## v0.429
 
 - `PYTHONPATH=api python tests/test_shelly_history.py`: seven local tests cover independent polling, persisted configuration, source mismatch, explicit removal, unsafe targets and direct switching with no ESP history. PostgreSQL migration, retention independence and cascade integration run in CI with `IRRIGATION_TEST_DATABASE_URL`.
 - `node tests/test_shelly_pm1_ui.mjs`: OFF/0 W, unavailable main target, retained toggle after history expiry, PM1 read-only, explicit removal and early dashboard rendering.

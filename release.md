@@ -1,10 +1,10 @@
-# GrowTent Backend v0.429
+# GrowTent Backend v0.430
 
-## Main switch available while the tent is offline
+## Offline Shelly device cards with a grace period
 
-- Keep the configured main Shelly visible and switchable when the ESP or the tent is powered off, including after a backend restart or expiry of the ESP history.
-- Persist the main Shelly address and generation independently of measurement retention. Automatically migrate the latest known configuration or remaining direct main-meter observation.
-- Render the main switch before ESP-dependent dashboard requests complete. Use actual direct readings for the ON/OFF state; show an unavailable status rather than inventing OFF or zero when the Shelly itself cannot be reached.
-- Preserve metering-only devices as read-only, administrator-only switching, explicit removal and controller-source changes.
-- Maintain the existing Shelly polling interval, raw measurement precision and whole-Watt power charts; no firmware update required.
-- If no prior controller configuration or direct observation remains, the main Shelly must be rediscovered while the ESP is reachable.
+- Retain the last successful direct Shelly status and Watt reading for up to two minutes from its original observation. A single failed poll or temporary dashboard-cache request does not immediately turn the card grey.
+- After the grace period expires, show the configured device in grey with an OFFLINE badge and 0 W displayed. Recover automatically on the next successful direct reading.
+- Never fall back to stale ESP ON/OFF or Watt measurements. Reachable OFF relays remain red, reachable ON devices remain green, and independently powered devices are assessed individually.
+- Keep the main switch visible and switchable using its persisted configuration. Preserve metering-only devices as read-only and existing administrator permissions.
+- Apply the grace period and offline zero only to the dashboard cards; strict measurement caching, stored readings, historical charts, cumulative energy and cost are not reset or fabricated.
+- No new Shelly requests, polling changes, database migration or firmware update.

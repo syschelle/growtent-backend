@@ -16,9 +16,9 @@ const roles = ['main','light','humidifier','heater','heatmat','fan','exhaust'];
       const shellyLastSwitches={},shellyLastActivity={},shellyLastActivityDirect={};
       const shellyMainDirectTs=null;
       ${fixture.js}
-      window.renderTestDevices=(roles,lang)=>{
+      window.renderTestDevices=(roles,lang,offline=[])=>{
         currentLang=lang;
-        const payload={};
+        const payload={},states={};
         roles.forEach((key,i)=>{
           payload['settings.shelly.'+key+'.ip']='192.0.2.'+(i+1);
           payload['settings.shelly.'+key+'.gen']=key==='heatmat'?3:2;
@@ -29,8 +29,9 @@ const roles = ['main','light','humidifier','heater','heatmat','fan','exhaust'];
           payload['cur.shelly.'+key+'.Wh']=93587;
           payload['cur.shelly.'+key+'.Cost']=36.54;
           shellyLastActivity[key]=new Date(Date.now()-60000).toISOString();
+          if (!offline.includes(key)) states[key]={isOn:i%3!==2,meteringOnly:key==='heatmat',Watt:135.3,Wh:93587};
         });
-        renderShellyDevices(payload);
+        renderShellyDevices(payload,states);
       };
     `});
     const geometry = () => page.locator('#shellyDevices').evaluate(grid=>{
@@ -73,7 +74,17 @@ const roles = ['main','light','humidifier','heater','heatmat','fan','exhaust'];
     await page.evaluate(()=>renderTestDevices([],'de'));
     assert.equal(await page.locator('#shellyDevices > .card').count(),0);
     assert.ok((await page.locator('#shellyDevices').textContent()).trim());
-    console.log('Desktop single row, equal widths, narrow scrolling, mobile/tablet/forced mobile, dynamic devices and actions passed');
+    await page.evaluate(roles=>renderTestDevices(roles,'de',['light','heatmat','exhaust']),roles);
+    const offlineCards=page.locator('#shellyDevices .shelly-card-offline');
+    assert.equal(await offlineCards.count(),3);
+    for(const card of await offlineCards.all()){
+      assert.match(await card.textContent(),/OFFLINE/);
+      assert.match(await card.textContent(),/0\.0 W/);
+      assert.equal(await card.evaluate(el=>getComputedStyle(el).borderTopColor),'rgb(100, 116, 139)');
+      assert.equal(await card.locator('.status-offline').count(),1);
+    }
+    assert.equal(await page.locator('#shellyDevices .shelly-card-on').count(),2);
+    console.log('Desktop/mobile layout and grey offline cards with zero live Watts passed');
     // Real Chart.js line geometry: both short and long missing runs, and
     // a controller outage without any rows, remain connected visually.
     const path = require('node:path');
