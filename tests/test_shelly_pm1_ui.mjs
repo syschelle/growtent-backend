@@ -97,3 +97,23 @@ context.now-=91000;context.data['settings.shelly.heatmat.ip']='192.168.1.99';
 vm.runInContext('renderShellyDevices(data,recentShellyStates(data,states,now))',context);
 assert.match(container.innerHTML,/OFFLINE/);assert.doesNotMatch(container.innerHTML,/45\.5 W/);
 console.log('Two-minute grace: transient failures retain last direct sample; expired and reconfigured devices go grey/zero passed');
+
+// Only the visible IP label is normalized, even for an offline main switch.
+// The stored configuration and the full URL used by the open button stay intact.
+context.data={
+  'settings.shelly.main.ip':'http://192.168.1.1',
+  'settings.shelly.light.ip':'192.168.1.2',
+  'settings.shelly.exhaust.ip':'https://192.168.1.3:8443/'
+};
+const addressesBefore=JSON.stringify(context.data);
+vm.runInContext('renderShellyDevices(data,{})',context);
+assert.match(container.innerHTML,/lblIp: 192\.168\.1\.1</);
+assert.match(container.innerHTML,/lblIp: 192\.168\.1\.2</);
+assert.match(container.innerHTML,/lblIp: 192\.168\.1\.3:8443</);
+assert.doesNotMatch(container.innerHTML,/lblIp: https?:/);
+assert.match(container.innerHTML,/data-open-shelly="http:\/\/192\.168\.1\.1"/);
+assert.match(container.innerHTML,/data-open-shelly="http:\/\/192\.168\.1\.2"/);
+assert.match(container.innerHTML,/data-open-shelly="https:\/\/192\.168\.1\.3:8443\/"/);
+assert.match(container.innerHTML,/data-shelly-toggle="main"/);
+assert.equal(JSON.stringify(context.data),addressesBefore);
+console.log('Shelly IP labels: no scheme, original HTTP/HTTPS open targets and stored addresses unchanged');
