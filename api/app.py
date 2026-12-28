@@ -59,7 +59,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.430"
+APP_VERSION = "v0.431"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -14637,6 +14637,7 @@ def dashboard_page(request: Request):
 
               const canToggle = ['main', 'light', 'humidifier', 'heater', 'fan', 'exhaust'].includes(dev.key) && !dev.meteringOnly;
               const url = shellyUrl(dev.ip);
+              const displayIp = dev.ip.replace(/^https?:[/][/]/i, '').replace(/[/]+$/, '');
               const rawLine = String(dev.line || '').trim();
               const onMatch = /(?:^|[|])[ ]*ON[ ]*([^|]+)/i.exec(rawLine);
               const offMatch = /(?:^|[|])[ ]*OFF[ ]*([^|]+)/i.exec(rawLine);
@@ -14667,7 +14668,7 @@ def dashboard_page(request: Request):
                     </div>
                   </div>
                   <div class="value" style="font-size:1.1rem; display:flex; align-items:baseline; justify-content:space-between; gap:8px;"><span>${watt}</span>${scheduleRight}</div>
-                  <div class="small">${escHtml(tr('lblIp'))}: ${escHtml(dev.ip)}</div>
+                  <div class="small">${escHtml(tr('lblIp'))}: ${escHtml(displayIp)}</div>
                   <div class="small">${escHtml(tr('lblGen'))}: ${escHtml(dev.gen)}</div>
                   <div class="small">${escHtml(tr('lblEnergy'))}: ${escHtml(kwh)}</div>
                   <div class="small">${escHtml(tr('lblCost'))}: ${escHtml(eur)}</div>

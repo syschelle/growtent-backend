@@ -1,4 +1,9 @@
-# Testing — v0.430
+# Testing — v0.431
+
+- Run `node tests/test_shelly_pm1_ui.mjs`: verify scheme-free IP labels for the main and peripheral Shellys, preservation of explicit ports, unchanged HTTP/HTTPS open-button targets and stored device addresses.
+- All existing Node suites, Python compilation, CSP and release-note checks passed locally. Full browser and backend CI checks remain required.
+
+## v0.430
 
 - Run `node tests/test_shelly_pm1_ui.mjs`: powered-off tent with stale heatmat/exhaust ON readings, grey OFFLINE cards displaying zero Watts after the two-minute grace period, transient failure tolerance, real ON/OFF/zero, missing Watt on a reachable device, independent recovery, unchanged cumulative energy, main switch availability and metering-only protection. The raw payload is unchanged by offline presentation.
 - Run `PYTHONPATH=api python tests/test_shelly_history.py`: the PostgreSQL integration test verifies that the dashboard grace uses the original last successful timestamp, that older values expire, and that strict cache failures and history nulls remain unchanged.

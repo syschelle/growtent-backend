@@ -1,3 +1,9 @@
+## v0.431 — Consistent Shelly IP address labels
+
+- Display Shelly IP addresses without the HTTP or HTTPS prefix on every dashboard card, including the main switch.
+- Preserve explicit ports, stored device URLs and the original Shelly open-button targets.
+- No changes to device controls, offline detection, polling, measurements or database schema.
+
 ## v0.430 — Offline Shelly device cards with a grace period
 
 - Retain the last successful direct Shelly status and Watt reading for up to two minutes from its original observation. A single failed poll or temporary dashboard-cache request does not immediately turn the card grey.

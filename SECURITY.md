@@ -1,4 +1,8 @@
-# Security — v0.430
+# Security — v0.431
+
+Display-only Shelly address formatting. Labels remain HTML-escaped; the stored device origins, open-button URLs, validation, authorization and network requests are unchanged. Regenerated trusted CSP hashes.
+
+## v0.430
 
 Live card availability is derived from the existing authenticated direct cache, not stale ESP ON/OFF fields. A dashboard-only two-minute grace period preserves only timestamped successful direct observations; the previous reading expires from its original timestamp, including during a dashboard request failure. An unavailable device displays a presentation-only zero Watt value; strict measurement caching, stored readings, cumulative energy, alerts, charts and controller actions are unaltered. Existing administrator authorization, metering-only protection, device identity checks and direct read cadence remain unchanged. No new endpoints or network requests. Regenerated trusted CSP hashes.
 
