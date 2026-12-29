@@ -1,4 +1,8 @@
-# Security — v0.431
+# Security — v0.432
+
+The new phase-transition preview and confirmation routes require an authenticated administrator. The backend derives the light target from freshly retrieved controller configuration, validates private LAN origins, rejects shared roles and non-switchable devices, uses existing encrypted device credentials and never accepts a client-supplied device URL or RPC method. Redirects and ambiguous mutation retries are forbidden. A revision and full schedule fingerprint prevent stale confirmation; schedule operations are serialized with grow-profile writes in the API process. Readback verifies actual enabled jobs and times; drying additionally verifies that the output is OFF. Compensating writes restore only identifiable changes and cannot provide an atomic transaction across independent devices; uncertain outcomes require manual verification. Other device automations or manual switching are not locked out. Existing HMAC profile verification and audit remain in place. No periodic polling changes, new credentials or schema migration. Regenerated trusted CSP script hashes.
+
+## v0.431
 
 Display-only Shelly address formatting. Labels remain HTML-escaped; the stored device origins, open-button URLs, validation, authorization and network requests are unchanged. Regenerated trusted CSP hashes.
 

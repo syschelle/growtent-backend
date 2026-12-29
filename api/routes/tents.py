@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 
 import app as legacy
 from services.tent_service import TentService
 from core.dependencies import get_tent_service
-from models.schemas import GrowProfilePatch, IrrigationPlanPayload, ManualIrrigationPayload, StrainPayload, TentPayload, CameraPositionsPayload
+from models.schemas import PhaseTransitionRequest, GrowProfilePatch, IrrigationPlanPayload, ManualIrrigationPayload, StrainPayload, TentPayload, CameraPositionsPayload
 
 router = APIRouter()
 
@@ -56,6 +56,26 @@ def put_vpd_auto(tent_id: int, payload: dict):
     return save_plan(tent_id, payload)
 
 
+@router.get('/tents/{tent_id}/phase-transition', dependencies=[Depends(_admin_username)])
+def phase_transition_preview(tent_id: int, phase: int = Query(ge=1, le=3), service: TentService = Depends(get_tent_service)):
+    from services.phase_schedule import preview, ScheduleError
+    try:
+        return preview(legacy, tent_id, service, phase)
+    except ScheduleError as exc:
+        raise HTTPException(409, detail={"code": "light_schedule_unavailable", "message": str(exc)}) from exc
+
+
+@router.post('/tents/{tent_id}/phase-transition')
+def phase_transition(tent_id: int, payload: PhaseTransitionRequest, request: Request,
+                         service: TentService = Depends(get_tent_service)):
+    from services.phase_schedule import transition, ScheduleError
+    username = _admin_username(request)
+    try:
+        return transition(legacy, tent_id, service, payload, username)
+    except (ScheduleError, ValueError) as exc:
+        raise HTTPException(409, detail={"code": "flowering_transition_conflict", "message": str(exc)}) from exc
+
+
 @router.get('/tents/{tent_id}/grow-profile')
 def get_grow_profile(tent_id: int, request: Request, service: TentService = Depends(get_tent_service)):
     _admin_username(request)
@@ -65,7 +85,9 @@ def get_grow_profile(tent_id: int, request: Request, service: TentService = Depe
 @router.patch('/tents/{tent_id}/grow-profile', dependencies=[Depends(_admin_username)])
 def update_grow_profile(tent_id: int, payload: GrowProfilePatch, request: Request, service: TentService = Depends(get_tent_service)):
     username = _admin_username(request)
-    return service.update_grow_profile(tent_id, payload, username)
+    from services.phase_schedule import phase_write_lock
+    with phase_write_lock:
+        return service.update_grow_profile(tent_id, payload, username)
 
 
 @router.get('/strains')

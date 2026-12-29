@@ -84,6 +84,36 @@ class GrowProfilePatch(StrictModel):
         return self
 
 
+class PhaseProfileSnapshot(StrictModel):
+    currentPhase: Literal[1, 2, 3]
+    floweringStart: str | None
+    dryingStart: str | None
+
+
+class PhaseTransitionRequest(StrictModel):
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    expected_profile: PhaseProfileSnapshot
+    on_time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    off_time: str | None = Field(default=None, pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
+    patch: GrowProfilePatch
+    confirmed: Literal[True]
+
+    @model_validator(mode="after")
+    def validate_transition(self):
+        patch = self.patch.model_dump(exclude_unset=True)
+        phase = patch.get("currentPhase")
+        if phase not in (1, 2, 3) or set(patch) - {"currentPhase", "floweringStart", "dryingStart"}:
+            raise ValueError("A valid phase is required.")
+        if phase == 2 and not patch.get("floweringStart"):
+            raise ValueError("A flowering date is required.")
+        if phase == 3:
+            if not patch.get("dryingStart") or self.on_time is not None or self.off_time is not None:
+                raise ValueError("Drying requires a date and disabled light schedules.")
+        elif not self.on_time or not self.off_time or self.on_time == self.off_time:
+            raise ValueError("Two different light times are required.")
+        return self
+
+
 def normalize_flowering_weeks(value: str | None) -> str | None:
     """Store a language-independent flowering duration category."""
     if value is None:

@@ -1,4 +1,12 @@
-# Testing — v0.431
+# Testing — v0.432
+
+- Run `PYTHONPATH=api python tests/test_phase_transition.py`: Synthetic device tests verify all three phase changes, overnight schedules, reusing disabled jobs, preserving unrelated jobs, revision conflicts, readback failures, rollback and lost create responses.
+- Run `node tests/test_phase_transition_ui.mjs`: test the production preview helpers, day/night calculations, midnight boundaries, equal/invalid times and drying mode.
+- Run the existing native dashboard browser fixture and `tests/test_target_tiles_browser.cjs`: verify phase-specific defaults, timeline, cancellation without writes, confirmation, drying OFF verification, profile/date updates, and desktop/mobile layout.
+- Production acceptance: use a Gen2+ light relay, verify ON/OFF jobs and readback in the Shelly UI before and after changing phases. For drying verify both schedules are disabled and output OFF. Begin a new vegetative cycle and verify the same jobs are enabled with the selected times; verify phase/date in GrowTent firmware. Test an offline relay and a revision changed from its own web interface. Do not expect an immediate relay toggle in vegetative/flowering phases.
+- Local tests use synthetic devices; no physical Shelly/ESP hardware or Chromium is available. Full backend and browser CI remain required.
+
+## v0.431
 
 - Run `node tests/test_shelly_pm1_ui.mjs`: verify scheme-free IP labels for the main and peripheral Shellys, preservation of explicit ports, unchanged HTTP/HTTPS open-button targets and stored device addresses.
 - All existing Node suites, Python compilation, CSP and release-note checks passed locally. Full browser and backend CI checks remain required.
