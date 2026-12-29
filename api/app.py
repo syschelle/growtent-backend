@@ -59,7 +59,7 @@ GO2RTC_BASE_URL = os.getenv("GO2RTC_BASE_URL", "http://go2rtc:1984")
 PROJECT_ROOT = os.getenv("PROJECT_ROOT", "/project")
 STRAINS_CSV_PATH = Path(os.getenv("STRAINS_CSV_PATH", "/data/strains.csv"))
 GROMATE_API_PASSWORD = os.getenv("GROMATE_API_PASSWORD", "")
-APP_VERSION = "v0.431"
+APP_VERSION = "v0.432"
 INSTALL_API_ENABLED = (os.getenv("INSTALL_API_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_REQUIRE_TOKEN = (os.getenv("INSTALL_API_REQUIRE_TOKEN", "true").strip().lower() in {"1", "true", "yes", "on"})
 INSTALL_API_TOKEN = (os.getenv("INSTALL_API_TOKEN") or "").strip()
@@ -10949,6 +10949,25 @@ def dashboard_page(request: Request):
             <label class="target-dialog-field"><span id="dbProfilePhaseLabel">Phase</span><select id="dbProfilePhase" disabled><option value=""></option><option value="1">Vegetative</option><option value="2">Flowering</option><option value="3">Drying</option></select></label>
             <label class="target-dialog-field"><span id="dbProfileFlowerLabel">Flowering start</span><span class="profile-date-row"><input id="dbProfileFlower" type="date" disabled><button id="dbProfileFlowerDelete" type="button" disabled>Delete</button></span></label>
             <label class="target-dialog-field"><span id="dbProfileDryLabel">Drying start</span><span class="profile-date-row"><input id="dbProfileDry" type="date" disabled><button id="dbProfileDryDelete" type="button" disabled>Delete</button></span></label>
+            <fieldset id="dbFlowerSchedule" class="flower-schedule" hidden>
+              <legend id="dbFlowerScheduleTitle">Light schedule</legend>
+              <label id="dbFlowerOptional" hidden><input id="dbFlowerEditSchedule" type="checkbox"> <span id="dbFlowerEditLabel">Change light schedule</span></label>
+              <div id="dbFlowerScheduleFields">
+                <p id="dbFlowerCurrent" class="small"></p>
+                <div id="dbFlowerTimeControls">
+                <div class="flower-times">
+                  <label><span id="dbFlowerOnLabel">Light ON</span><input id="dbFlowerOn" type="time" step="60" value="08:00"></label>
+                  <label><span id="dbFlowerOffLabel">Light OFF</span><input id="dbFlowerOff" type="time" step="60" value="20:00"></label>
+                </div>
+                <button id="dbFlowerPreset" type="button">12 h / 12 h</button>
+                <div id="dbFlowerTimeline" class="flower-timeline" role="img"></div>
+                <div class="flower-ticks"><span>00:00</span><span>12:00</span><span>24:00</span></div>
+                <p id="dbFlowerDuration" aria-live="polite"></p>
+                </div>
+                <p id="dbFlowerDryNotice" hidden></p>
+                <p id="dbFlowerScheduleStatus" role="status"></p>
+              </div>
+            </fieldset>
             <p id="dbProfileStatus" role="status" aria-live="polite"></p>
             <div class="target-dialog-actions"><button id="dbProfileCancel" type="button">Cancel</button><button id="dbProfileSave" type="submit" disabled>Save</button></div>
           </form>
@@ -11312,6 +11331,19 @@ def dashboard_page(request: Request):
           .phase-value-row .phase-main { margin-bottom:0; }
           .phase-value-row #openGrowProfileBtn { font-size:.76rem; padding:3px 8px; }
           .profile-dialog { width:min(320px,calc(100vw - 24px)); }
+          .flower-schedule { min-width:0; border:1px solid var(--grid); border-radius:8px; padding:8px; margin:4px 0; }
+          .flower-schedule[hidden], .flower-schedule [hidden] { display:none !important; }
+          .flower-times { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+          .flower-times label { display:grid; gap:4px; min-width:0; }
+          .flower-times input { width:100%; min-width:0; box-sizing:border-box; }
+          .flower-schedule legend { font-weight:600; }
+          .flower-schedule #dbFlowerEditSchedule { width:auto; min-height:0; }
+          .flower-schedule #dbFlowerPreset { width:100%; margin-top:8px; }
+          .flower-timeline { height:16px; border-radius:4px; background:#344155; overflow:hidden; margin-top:10px; }
+          .flower-ticks { display:flex; justify-content:space-between; color:var(--muted); font-size:.72rem; }
+          #dbFlowerDuration, #dbFlowerCurrent, #dbFlowerScheduleStatus, #dbFlowerDryNotice { margin:5px 0; font-size:.8rem; }
+          #dbFlowerScheduleStatus:empty, #dbFlowerCurrent:empty { display:none; }
+
           .profile-date-row { display:flex; gap:6px; min-width:0; }
           .profile-date-row input { flex:1; min-width:0; }
           .profile-date-row button { width:auto; flex:0 0 auto; padding:5px 8px; font-size:.8rem; }
@@ -11859,7 +11891,7 @@ def dashboard_page(request: Request):
               growPhase: 'Grow Phase',
               hmacHint: 'Adjust and the target-temperature/VPD tile buttons can change selected grow values directly on the GrowTent controller. These write requests use HMAC (Hash-based Message Authentication Code): the backend and controller share a secret key used to sign every request. This lets the controller verify that the request is unchanged and comes from the authorized backend. HMAC does not encrypt the HTTP connection.',
               growProfileTitle: 'Grow profile',
-              profilePhase:'Phase',profileFlower:'Flowering start',profileDry:'Drying start',profilePhase1:'Vegetative',profilePhase2:'Flowering',profilePhase3:'Drying',profileDelete:'Delete',profileUndo:'Undo',profileInvalid:'Select a valid phase and date.',profileExplicitDelete:'Use Delete to remove an existing date.',
+              profilePhase:'Phase',profileFlower:'Flowering start',profileDry:'Drying start',profilePhase1:'Vegetative',profilePhase2:'Flowering',profilePhase3:'Drying',profileDelete:'Delete',profileUndo:'Undo',profileInvalid:'Select a valid phase and date.',profileExplicitDelete:'Use Delete to remove an existing date.',flowerSchedule:'Light schedule',flowerEditSchedule:'Change light schedule',flowerOn:'Light ON',flowerOff:'Light OFF',flowerDay:'Day',flowerNight:'Night',flowerCurrent:'Current Shelly schedule',flowerMissing:'Not configured',flowerLoading:'Reading Shelly schedule…',flowerConfirm:'Confirm and save',flowerConfirmText:'Apply this daily light schedule immediately and save the flowering date? The relay will keep its current state until the next scheduled switch.',flowerReopen:'Reopen the dialog to read the current schedule again.',flowerDryNotice:'Disable light schedules and switch the light OFF.',flowerDryConfirm:'Disable the light schedules, switch the light OFF and save the drying date now?',flowerVegConfirm:'Apply this daily light schedule immediately and save the vegetative phase? The relay will keep its current state until the next scheduled switch.',flowerSchedulesDisabled:'Disabled',flowerSchedulesEnabled:'Enabled',flowerVerified:'Shelly schedule and grow profile verified',flowerDryVerified:'Light OFF, schedules disabled and drying profile verified',
               close: 'Close',
               editGrowProfile: 'Adjust',
               growProfileLoading: 'Loading…',
@@ -12059,7 +12091,7 @@ def dashboard_page(request: Request):
               growPhase: 'Growphase',
               hmacHint: 'Über „Anpassen“, „Solltemperatur“ und „Soll-VPD“ können ausgewählte Grow-Werte direkt im GrowTent-Controller geändert werden. Diese Schreibzugriffe nutzen HMAC (Hash-based Message Authentication Code): Backend und Controller teilen einen geheimen Schlüssel, mit dem jede Anfrage signiert wird. So kann der Controller prüfen, dass die Anfrage unverändert und vom berechtigten Backend stammt. HMAC verschlüsselt die HTTP-Verbindung nicht.',
               growProfileTitle: 'Grow-Profil',
-              profilePhase:'Phase',profileFlower:'Blütestart',profileDry:'Trocknungsstart',profilePhase1:'Wachstum',profilePhase2:'Blüte',profilePhase3:'Trocknung',profileDelete:'Löschen',profileUndo:'Rückgängig',profileInvalid:'Bitte eine gültige Phase und ein Datum wählen.',profileExplicitDelete:'Ein vorhandenes Datum nur über Löschen entfernen.',
+              profilePhase:'Phase',profileFlower:'Blütestart',profileDry:'Trocknungsstart',profilePhase1:'Wachstum',profilePhase2:'Blüte',profilePhase3:'Trocknung',profileDelete:'Löschen',profileUndo:'Rückgängig',profileInvalid:'Bitte eine gültige Phase und ein Datum wählen.',profileExplicitDelete:'Ein vorhandenes Datum nur über Löschen entfernen.',flowerSchedule:'Lichtzeitplan',flowerEditSchedule:'Lichtzeitplan ändern',flowerOn:'Licht AN',flowerOff:'Licht AUS',flowerDay:'Tag',flowerNight:'Nacht',flowerCurrent:'Aktueller Shelly-Zeitplan',flowerMissing:'Nicht eingerichtet',flowerLoading:'Shelly-Zeitplan wird gelesen…',flowerConfirm:'Bestätigen und speichern',flowerConfirmText:'Diesen täglichen Lichtzeitplan jetzt übernehmen und das Blütedatum speichern? Der aktuelle Schaltzustand bleibt bis zum nächsten Schaltzeitpunkt bestehen.',flowerReopen:'Dialog erneut öffnen, um den aktuellen Zeitplan einzulesen.',flowerDryNotice:'Lichtzeitpläne deaktivieren und Licht ausschalten.',flowerDryConfirm:'Lichtzeitpläne deaktivieren, Licht ausschalten und den Trocknungsstart jetzt speichern?',flowerVegConfirm:'Diesen täglichen Lichtzeitplan jetzt übernehmen und die Wachstumsphase speichern? Der aktuelle Schaltzustand bleibt bis zum nächsten Schaltzeitpunkt bestehen.',flowerSchedulesDisabled:'Deaktiviert',flowerSchedulesEnabled:'Aktiv',flowerVerified:'Shelly-Zeitplan und Grow-Profil bestätigt',flowerDryVerified:'Licht AUS, Zeitpläne deaktiviert und Trocknungsprofil bestätigt',
               close: 'Schließen',
               editGrowProfile: 'Anpassen',
               growProfileLoading: 'Wird geladen…',
@@ -12350,10 +12382,95 @@ def dashboard_page(request: Request):
             }
             return {patch,error:''};
           }
+          // BEGIN FLOWERING SCHEDULE UI
+          function floweringMinutes(value){
+            if(!/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value||''))return null;
+            const [h,m]=value.split(':').map(Number);return h*60+m;
+          }
+          function floweringTime(minutes){
+            const n=(minutes+1440)%1440;return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+          }
+          function floweringCycle(on,off){
+            const a=floweringMinutes(on),b=floweringMinutes(off);
+            if(a===null||b===null||a===b)return null;
+            const day=(b-a+1440)%1440;
+            return {day,night:1440-day,on:a,off:b};
+          }
+          function floweringDuration(n){return Math.floor(n/60)+' h'+(n%60?' '+n%60+' min':'');}
+          function floweringToday(){
+            const now=new Date();return now.getFullYear()+'-'+String(now.getMonth()+1).padStart(2,'0')+'-'+String(now.getDate()).padStart(2,'0');
+          }
+          function floweringActive(ctx){
+            if(!document.getElementById('dbFlowerSchedule')||!ctx?.loaded)return false;
+            const phase=Number(document.getElementById('dbProfilePhase').value);
+            return [1,2,3].includes(phase)&&(ctx.original.currentPhase!==phase||document.getElementById('dbFlowerEditSchedule').checked);
+          }
+          async function readFloweringSchedule(ctx,phase){
+            const request={phase};ctx.flowerLoading=request;
+            const active=()=>profileActive(ctx)&&ctx.flowerLoading===request;
+            try{
+              const response=await fetch(`/tents/${ctx.tentId}/phase-transition?phase=${phase}`,{cache:'no-store'}),body=await response.json().catch(()=>({}));
+              if(!response.ok)throw new Error(targetError(body,tr('targetUnavailable')));
+              if(!active())return;
+              if(!body.revision||!body.profile||Number(body.profile.currentPhase)!==ctx.original.currentPhase||(body.profile.floweringStart||'')!==ctx.original.floweringStart||(body.profile.dryingStart||'')!==ctx.original.dryingStart)throw new Error(tr('flowerReopen'));
+              ctx.flowerPreview=body;
+              if(phase!==3){
+                const on=body.on_time||'08:00';
+                document.getElementById('dbFlowerOn').value=on;
+                document.getElementById('dbFlowerOff').value=ctx.original.currentPhase===phase&&body.enabled&&body.off_time?body.off_time:floweringTime(floweringMinutes(on)+(phase===1?1080:720));
+              }
+            }catch(error){if(active())ctx.flowerError=error.message;}
+            finally{if(active()){ctx.flowerLoading=null;syncProfileDialog();}}
+          }
+          function syncFloweringControls(ctx){
+            const box=document.getElementById('dbFlowerSchedule');if(!box)return false;
+            const phase=Number(document.getElementById('dbProfilePhase').value);
+            box.hidden=!ctx.loaded||![1,2,3].includes(phase);
+            if(box.hidden)return false;
+            if(ctx.flowerPhase!==phase){ctx.flowerPhase=phase;ctx.flowerPreview=null;ctx.flowerError='';ctx.flowerLoading=null;ctx.flowerDateInitialized=false;}
+            const existing=ctx.original.currentPhase===phase;
+            document.getElementById('dbFlowerOptional').hidden=!existing;
+            document.getElementById('dbFlowerEditSchedule').disabled=ctx.busy;
+            const active=floweringActive(ctx);
+            document.getElementById('dbFlowerScheduleFields').hidden=!active;
+            if(!active)return false;
+            const dateField=phase===2?'floweringStart':phase===3?'dryingStart':null;
+            if(!existing&&dateField&&!ctx.deletes.has(dateField)&&!document.getElementById(profileDateInputs[dateField]).value&&!ctx.flowerDateInitialized){
+              document.getElementById(profileDateInputs[dateField]).value=floweringToday();ctx.flowerDateInitialized=true;
+            }
+            if(!ctx.flowerPreview&&!ctx.flowerLoading&&!ctx.flowerError&&!ctx.busy)readFloweringSchedule(ctx,phase);
+            const dry=phase===3;
+            document.getElementById('dbFlowerTimeControls').hidden=dry;
+            document.getElementById('dbFlowerDryNotice').hidden=!dry;
+            txt('dbFlowerDryNotice',tr('flowerDryNotice'));
+            txt('dbFlowerPreset',phase===1?'18 h / 6 h':'12 h / 12 h');
+            const on=document.getElementById('dbFlowerOn'),off=document.getElementById('dbFlowerOff');
+            for(const input of [on,off,document.getElementById('dbFlowerPreset')])input.disabled=ctx.busy||!ctx.flowerPreview;
+            const c=floweringCycle(on.value,off.value),bar=document.getElementById('dbFlowerTimeline');
+            const dayColor='#eab308',nightColor='#344155';
+            if(c){
+              const points=[...new Set([0,c.on,c.off,1440])].sort((a,b)=>a-b);
+              const stops=points.slice(0,-1).map((a,i)=>{
+                const b=points[i+1],lit=((a-c.on+1440)%1440)<c.day;
+                return (lit?dayColor:nightColor)+' '+a/14.4+'% '+b/14.4+'%';
+              });
+              bar.style.background='linear-gradient(to right,'+stops.join(',')+')';
+            }else bar.style.background=nightColor;
+            const summary=c?tr('flowerDay')+': '+floweringDuration(c.day)+' · '+tr('flowerNight')+': '+floweringDuration(c.night):'—';
+            bar.setAttribute('aria-label',summary);txt('dbFlowerDuration',summary);
+            const preview=ctx.flowerPreview;
+            const current=preview?(dry?(preview.enabled?tr('flowerSchedulesEnabled'):tr('flowerSchedulesDisabled'))+' · '+tr(preview.output?'flowerOn':'flowerOff'):(preview.on_time||'—')+' – '+(preview.off_time||'—')+(preview.enabled?'':' ('+tr('flowerSchedulesDisabled')+')')):'';
+            txt('dbFlowerCurrent',preview?tr('flowerCurrent')+': '+current:'');
+            txt('dbFlowerScheduleStatus',ctx.flowerError||(ctx.flowerLoading?tr('flowerLoading'):''));
+            return !ctx.flowerPreview||!!ctx.flowerLoading||!!ctx.flowerError||(!dry&&!c)||(dateField&&!document.getElementById(profileDateInputs[dateField]).value);
+          }
+          // END FLOWERING SCHEDULE UI
           function syncProfileDialog(){
             const ctx=profileDialogContext;if(!ctx)return;
+            const flowerBlocked=syncFloweringControls(ctx),flowerActive=floweringActive(ctx);
             const result=profilePatch();
-            document.getElementById('dbProfileSave').disabled=ctx.busy||!ctx.loaded||!canEditTarget(ctx.tentId)||!!result.error||!Object.keys(result.patch).length;
+            txt('dbProfileSave',tr(flowerActive?'flowerConfirm':'targetSave'));
+            document.getElementById('dbProfileSave').disabled=ctx.busy||!ctx.loaded||!canEditTarget(ctx.tentId)||!!result.error||flowerBlocked||(!flowerActive&&!Object.keys(result.patch).length);
             document.getElementById('dbProfilePhase').disabled=ctx.busy||!ctx.loaded;
             for(const [field,id] of Object.entries(profileDateInputs)){
               const input=document.getElementById(id),button=document.getElementById(id+'Delete');
@@ -12368,6 +12485,7 @@ def dashboard_page(request: Request):
             txt('dbProfileFlowerLabel',tr('profileFlower'));txt('dbProfileDryLabel',tr('profileDry'));
             const select=document.getElementById('dbProfilePhase');
             if(select)for(const n of [1,2,3])select.querySelector(`[value="${n}"]`).textContent=tr('profilePhase'+n);
+            for(const [id,key] of [['dbFlowerScheduleTitle','flowerSchedule'],['dbFlowerEditLabel','flowerEditSchedule'],['dbFlowerOnLabel','flowerOn'],['dbFlowerOffLabel','flowerOff']])txt(id,tr(key));
             txt('dbProfileSave',tr('targetSave'));syncProfileDialog();
           }
           function fillProfileDialog(ctx,state){
@@ -12381,6 +12499,7 @@ def dashboard_page(request: Request):
           }
           function closeGrowProfileModal(){
             const dialog=document.getElementById('dbProfileDialog'),ctx=profileDialogContext;
+            if(ctx?.busy)return;
             profileDialogContext=null;if(dialog?.open)dialog.close();if(!ctx)return;
             document.body.style.overflow=ctx.previousOverflow;
             if(ctx.focus?.isConnected)ctx.focus.focus();
@@ -12402,6 +12521,7 @@ def dashboard_page(request: Request):
             if(dialog.open)closeGrowProfileModal();
             const ctx={tentId:Number(currentTentId),original:{},deletes:new Set(),loaded:false,busy:false,saved:false,focus:document.activeElement,previousOverflow:document.body.style.overflow};
             profileDialogContext=ctx;
+            const edit=document.getElementById('dbFlowerEditSchedule');if(edit)edit.checked=false;
             document.getElementById('dbProfilePhase').value='';
             for(const id of Object.values(profileDateInputs))document.getElementById(id).value='';
             profileStatus(tr('growProfileLoading'));renderProfileDialog();dialog.showModal();document.body.style.overflow='hidden';document.getElementById('dbProfileCancel').focus();readProfileDialog(ctx);
@@ -12410,19 +12530,49 @@ def dashboard_page(request: Request):
             event.preventDefault();const ctx=profileDialogContext;
             if(!ctx||ctx.busy||!ctx.loaded)return;
             if(!canEditTarget(ctx.tentId)){profileStatus(tr('targetUnavailable'),'error');syncProfileDialog();return;}
-            const {patch,error}=profilePatch();if(error){profileStatus(error,'error');return;}if(!Object.keys(patch).length)return;
+            const {patch,error}=profilePatch();if(error){profileStatus(error,'error');return;}
+            const flower=floweringActive(ctx);
+            let requestBody=patch;
+            if(flower){
+              if(syncFloweringControls(ctx))return;
+              const phase=Number(document.getElementById('dbProfilePhase').value),dry=phase===3;
+              const on=dry?null:document.getElementById('dbFlowerOn').value,off=dry?null:document.getElementById('dbFlowerOff').value;
+              const cycle=dry?null:floweringCycle(on,off);
+              if((!dry&&!cycle)||!ctx.flowerPreview)return;
+              patch.currentPhase=phase;
+              if(phase===2)patch.floweringStart=document.getElementById('dbProfileFlower').value;
+              if(dry)patch.dryingStart=document.getElementById('dbProfileDry').value;
+              let confirmation=tr(dry?'flowerDryConfirm':phase===1?'flowerVegConfirm':'flowerConfirmText')+'\\n\\n'+tr('profilePhase')+': '+tr('profilePhase'+phase);
+              if(phase===2)confirmation+='\\n'+tr('profileFlower')+': '+patch.floweringStart;
+              if(dry)confirmation+='\\n'+tr('profileDry')+': '+patch.dryingStart;
+              else confirmation+='\\n'+tr('flowerOn')+': '+on+'\\n'+tr('flowerOff')+': '+off+'\\n'+tr('flowerDay')+': '+floweringDuration(cycle.day)+' / '+tr('flowerNight')+': '+floweringDuration(cycle.night);
+              if(!window.confirm(confirmation))return;
+              requestBody={revision:ctx.flowerPreview.revision,expected_profile:ctx.flowerPreview.profile,on_time:on,off_time:off,patch,confirmed:true};
+            }else if(!Object.keys(patch).length)return;
             ctx.busy=true;profileStatus(tr('targetSaving'));syncProfileDialog();
             try{
-              const res=await fetch(`/tents/${ctx.tentId}/grow-profile`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)}),body=await res.json().catch(()=>({}));
+              const res=await fetch(`/tents/${ctx.tentId}/${flower?'phase-transition':'grow-profile'}`,{method:flower?'POST':'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(requestBody)}),body=await res.json().catch(()=>({}));
               if(!res.ok)throw new Error(targetError(body,tr('targetNotConfirmed')));
               const state=body?.state?.runtime||body?.state?.stored||{};
               if(body.verified!==true||!Object.entries(patch).every(([field,value])=>Object.hasOwn(state,field)&&(field==='currentPhase'?targetNumber(state[field])===value:(state[field]||null)===(value||null))))throw new Error(tr('targetNotConfirmed'));
+              if(flower&&(body.schedule?.verified!==true||body.schedule.enabled!==(patch.currentPhase!==3)||body.schedule.on_time!==requestBody.on_time||body.schedule.off_time!==requestBody.off_time||(patch.currentPhase===3&&body.schedule.output_off!==true)))throw new Error(tr('targetNotConfirmed'));
               if(!profileActive(ctx))return;
-              fillProfileDialog(ctx,state);ctx.saved=true;profileStatus(tr('targetSaved'),'success');
-            }catch(error){if(profileActive(ctx))profileStatus(error.message,'error');}
+              if(flower){
+                const cycle=floweringCycle(requestBody.on_time,requestBody.off_time);
+                lightScheduleCache={tentId:ctx.tentId,ts:Date.now(),data:cycle?{ok:true,on_time:requestBody.on_time,off_time:requestBody.off_time,on_minutes:cycle.on,off_minutes:cycle.off,light_hours:cycle.day/60,dark_hours:cycle.night/60}:{ok:true,on_time:null,off_time:null}};
+                ctx.flowerPreview=null;ctx.flowerError='';document.getElementById('dbFlowerEditSchedule').checked=false;
+              }
+              fillProfileDialog(ctx,state);ctx.saved=true;profileStatus(flower?(patch.currentPhase===3?tr('flowerDryVerified'):tr('flowerVerified')+': '+requestBody.on_time+' – '+requestBody.off_time):tr('targetSaved'),'success');
+            }catch(error){if(profileActive(ctx)){profileStatus(error.message,'error');if(flower){ctx.flowerPreview=null;ctx.flowerError=tr('flowerReopen');lightScheduleCache={tentId:null,ts:0,data:null};}}}
             finally{if(profileActive(ctx)){ctx.busy=false;syncProfileDialog();}}
           }
           document.getElementById('dbProfileForm')?.addEventListener('submit',saveProfileDialog);
+          for(const id of ['dbFlowerOn','dbFlowerOff','dbFlowerEditSchedule'])document.getElementById(id)?.addEventListener('input',()=>{if(profileDialogContext){profileDialogContext.saved=false;profileStatus();syncProfileDialog();}});
+          document.getElementById('dbFlowerPreset')?.addEventListener('click',()=>{
+            const on=floweringMinutes(document.getElementById('dbFlowerOn').value);
+            if(on!==null){document.getElementById('dbFlowerOff').value=floweringTime(on+(Number(document.getElementById('dbProfilePhase').value)===1?1080:720));syncProfileDialog();}
+          });
+
           for(const id of ['dbProfilePhase',...Object.values(profileDateInputs)])for(const event of ['input','change'])document.getElementById(id)?.addEventListener(event,()=>{if(!profileDialogContext)return;profileDialogContext.saved=false;profileStatus();syncProfileDialog();});
           for(const [field,id] of Object.entries(profileDateInputs))document.getElementById(id+'Delete')?.addEventListener('click',()=>{
             const ctx=profileDialogContext;if(!ctx?.loaded||ctx.busy)return;
@@ -13103,6 +13253,7 @@ def dashboard_page(request: Request):
           }
 
           function lightCycleFromMinutes(onMin, offMin){
+            if(onMin===null||onMin===undefined||offMin===null||offMin===undefined)return null;
             const on = Number(onMin);
             const off = Number(offMin);
             if (!Number.isFinite(on) || !Number.isFinite(off)) return null;
@@ -14638,7 +14789,9 @@ def dashboard_page(request: Request):
               const canToggle = ['main', 'light', 'humidifier', 'heater', 'fan', 'exhaust'].includes(dev.key) && !dev.meteringOnly;
               const url = shellyUrl(dev.ip);
               const displayIp = dev.ip.replace(/^https?:[/][/]/i, '').replace(/[/]+$/, '');
-              const rawLine = String(dev.line || '').trim();
+              const schedule = dev.key==='light' && typeof lightScheduleCache!=='undefined' && lightScheduleCache.tentId===currentTentId ? lightScheduleCache.data : null;
+              const directLine = schedule?.ok ? [schedule.on_time?'ON '+schedule.on_time:'',schedule.off_time?'OFF '+schedule.off_time:''].filter(Boolean).join(' | ') : null;
+              const rawLine = String(directLine ?? dev.line ?? '').trim();
               const onMatch = /(?:^|[|])[ ]*ON[ ]*([^|]+)/i.exec(rawLine);
               const offMatch = /(?:^|[|])[ ]*OFF[ ]*([^|]+)/i.exec(rawLine);
               const scheduleText = (onMatch || offMatch)
@@ -15509,7 +15662,7 @@ def dashboard_page(request: Request):
             let lightCycle = lightCycleFromLine(d['settings.shelly.light.line']);
             if (hasTextValue(d['settings.shelly.light.ip'])) {
               const sched = await readLightScheduleOnDemand(false);
-              lightCycle = lightCycle || lightCycleFromSchedule(sched);
+              lightCycle = sched?.ok && !sched.on_time && !sched.off_time ? null : (lightCycleFromSchedule(sched) || lightCycle);
               window.GrowTentVpdTable?.refresh();
             }
             html('growPhaseStats', `${escHtml(phaseStatsText)}<br><span class="small" style="font-weight:600;">${escHtml(tr('lightCycle'))}: ${escHtml(lightCycle || '-')}</span>`);

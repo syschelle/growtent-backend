@@ -3,7 +3,8 @@ const fs=require('fs'),assert=require('node:assert/strict'),{chromium}=require('
 const fixture=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_EXECUTABLE?{executablePath:process.env.CHROMIUM_EXECUTABLE}:{})}),context=await browser.newContext();
- let patches=[],profileReads=0,reject=false,unverified=false,readFail=false;
+ let patches=[],transitions=[],profileReads=0,reject=false,unverified=false,readFail=false;
+ let schedule={on_time:'08:00',off_time:'02:00',enabled:true,output:true};
  let state={targetTemperature:22,targetVPD:1.17,currentPhase:1,floweringStart:'',dryingStart:''};
  const tent={id:3,name:'Test tent',backend_write_enabled:true,backend_controller_url:'http://controller.invalid:8080',has_backend_hmac_secret:true};
  await context.route('**/*',async route=>{
@@ -12,6 +13,16 @@ const fixture=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
   if(path==='/grow-profile')return route.fulfill({contentType:'text/html; charset=utf-8',body:fixture.editor});
   if(path==='/auth/whoami')return route.fulfill({json:{role:'admin'}});
   if(path==='/tents')return route.fulfill({json:[tent]});
+  if(path==='/tents/3/phase-transition'){
+   if(route.request().method()==='POST'){
+    const req=route.request().postDataJSON();transitions.push(req);patches.push(req.patch);
+    if(reject)return route.fulfill({status:409,json:{detail:'Synthetic rejection'}});
+    state={...state,...req.patch};
+    schedule={on_time:req.on_time,off_time:req.off_time,enabled:req.patch.currentPhase!==3,output:req.patch.currentPhase===3?false:schedule.output};
+    return route.fulfill({json:{verified:!unverified,state:{runtime:state},schedule:{...schedule,verified:!unverified,output_off:!schedule.output}}});
+   }
+   return route.fulfill({json:{...schedule,revision:'a'.repeat(64),profile:{currentPhase:state.currentPhase,floweringStart:state.floweringStart||null,dryingStart:state.dryingStart||null}}});
+  }
   if(path==='/tents/3/grow-profile'){
    if(route.request().method()==='PATCH'){
     const patch=route.request().postDataJSON();patches.push(patch);
@@ -29,6 +40,7 @@ const fixture=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
  await page.addScriptTag({content:`
  let currentUserRole='admin',currentTentId=3,currentEspOnline=true,currentStatusOk=true,currentLang='de',currentTempUnit='C';
  let currentTentMeta=${JSON.stringify(tent)};
+ let lightScheduleCache={tentId:null,ts:0,data:null};
  window.refreshCalls=0;
  ${fixture.i18n_js}
  function tr(key){return I18N[currentLang]?.[key]||I18N.en[key]||key;}
@@ -128,20 +140,42 @@ const fixture=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
   assert.equal(await page.locator('#dbProfileSave').isDisabled(),true);
   const before=await page.locator('#dbProfileDialog').boundingBox();
   await page.locator('#dbProfilePhase').waitFor({state:'visible'});await page.waitForFunction(()=>!document.getElementById('dbProfilePhase').disabled);
-  const after=await page.locator('#dbProfileDialog').boundingBox();assert.ok(Math.abs(before.width-after.width)<1&&Math.abs(before.height-after.height)<2,'Stable profile opening size');
+  const after=await page.locator('#dbProfileDialog').boundingBox();assert.ok(Math.abs(before.width-after.width)<1,'Stable profile opening width');
   assert.ok(after.width<=321);assert.equal(await page.locator('#dbProfileDialog iframe').count(),0);
   assert.ok(await page.locator('#dbProfileDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(await page.locator('#dbProfileTitle').innerText(),lang==='de'?'Grow-Profil':'Grow profile');
   await page.locator('#dbProfilePhase').selectOption('2');await page.locator('#dbProfileFlower').fill('2026-11-01');
-  if(state.currentPhase!==2){await page.locator('#dbProfileSave').click();await page.locator('#dbProfileStatus.success').waitFor();assert.deepEqual(patches.at(-1),{currentPhase:2,floweringStart:'2026-11-01'});}
+  if(state.currentPhase!==2){
+   await page.waitForFunction(()=>!document.getElementById('dbFlowerOn').disabled);
+   assert.equal(await page.locator('#dbFlowerOn').inputValue(),'08:00');
+   assert.equal(await page.locator('#dbFlowerOff').inputValue(),'20:00');
+   await page.locator('#dbFlowerOn').fill('19:30');await page.locator('#dbFlowerOff').fill('07:30');
+   assert.match(await page.locator('#dbFlowerDuration').innerText(),/12 h.*12 h/);
+   page.once('dialog',dialog=>dialog.dismiss());await page.locator('#dbProfileSave').click();
+   assert.equal(transitions.length,0,'Cancelled confirmation must not write');
+   page.once('dialog',dialog=>dialog.accept());await page.locator('#dbProfileSave').click();await page.locator('#dbProfileStatus.success').waitFor();
+   assert.deepEqual(patches.at(-1),{currentPhase:2,floweringStart:'2026-11-01'});
+   assert.equal(transitions.at(-1).on_time,'19:30');assert.equal(transitions.at(-1).off_time,'07:30');assert.equal(transitions.at(-1).confirmed,true);
+  }
   await page.locator('#dbProfileDialog').screenshot({path:`layout-previews/profile-editor-${lang}.png`});
   await page.locator('#dbProfileCancel').click();assert.equal(await page.evaluate(()=>document.activeElement.id),'openGrowProfileBtn');
  }
+ // Drying disables schedules and verifies the light OFF.
+ await page.locator('#openGrowProfileBtn').click();await page.waitForFunction(()=>!document.getElementById('dbProfilePhase').disabled);
+ await page.locator('#dbProfilePhase').selectOption('3');await page.locator('#dbProfileDry').fill('2026-11-20');
+ await page.waitForFunction(()=>!document.getElementById('dbProfileSave').disabled);
+ assert.equal(await page.locator('#dbFlowerTimeControls').isVisible(),false);
+ page.once('dialog',dialog=>dialog.accept());await page.locator('#dbProfileSave').click();await page.locator('#dbProfileStatus.success').waitFor();
+ assert.equal(transitions.at(-1).on_time,null);assert.equal(schedule.enabled,false);assert.equal(schedule.output,false);
+ await page.locator('#dbProfileCancel').click();
  // Phase-only PATCH and explicit date deletion/undo; no target fields leave this form.
  await page.locator('#openGrowProfileBtn').click();await page.waitForFunction(()=>!document.getElementById('dbProfilePhase').disabled);
  await page.locator('#dbProfilePhase').selectOption('1');
  await page.locator('#dbProfileFlowerDelete').click();await page.locator('#dbProfileFlowerDelete').click();assert.equal(await page.locator('#dbProfileFlower').inputValue(),'2026-11-01');
- await page.locator('#dbProfileSave').click();await page.locator('#dbProfileStatus.success').waitFor();assert.deepEqual(patches.at(-1),{currentPhase:1});
+ await page.locator('#dbProfileDryDelete').click();
+ await page.waitForFunction(()=>!document.getElementById('dbFlowerOn').disabled);
+ await page.locator('#dbFlowerPreset').click();assert.match(await page.locator('#dbFlowerDuration').innerText(),/18 h.*6 h/);
+ page.once('dialog',dialog=>dialog.accept());await page.locator('#dbProfileSave').click();await page.locator('#dbProfileStatus.success').waitFor();assert.deepEqual(patches.at(-1),{currentPhase:1,dryingStart:null});
  await page.locator('#dbProfileFlower').fill('');assert.equal(await page.locator('#dbProfileSave').isDisabled(),true,'Empty existing date requires explicit deletion');
  await page.locator('#dbProfileFlowerDelete').click();await page.locator('#dbProfileSave').click();await page.locator('#dbProfileStatus.success').waitFor();assert.deepEqual(patches.at(-1),{floweringStart:null});
  await page.locator('#dbProfileCancel').click();
